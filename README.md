@@ -45,6 +45,12 @@
 
 ---
 
+## Downloads
+
+Pre-built binaries for **Linux** (`.AppImage`, `.deb`), **Windows** (`.msi`, `.exe` installer & portable `.exe`), and **Android** (`.apk`) are available on the [**GitHub Releases**](https://github.com/vladkioladki/Soundical/releases) page.
+
+---
+
 ## Quick Start (Development)
 
 ### Prerequisites
@@ -69,6 +75,13 @@ cargo test --manifest-path src-tauri/Cargo.toml --no-default-features -- --skip 
 ```
 
 Cross-platform builds for **Linux (`.AppImage`, `.deb`)**, **Windows (`.msi`, `.exe`, portable)**, and **Android (`.apk`)** are also configured in [`.github/workflows/release.yml`](.github/workflows/release.yml).
+
+---
+
+## Contributors
+
+- **[@vladkioladki](https://github.com/vladkioladki)** — Creator, Product Direction, Design & Testing
+- **Antigravity** *(Google DeepMind AI Assistant)* — Architecture, Rust/Tauri Backend, React UI & Release Automation
 
 ---
 
