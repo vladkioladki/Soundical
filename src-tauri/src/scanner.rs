@@ -39,13 +39,62 @@ struct ScannedFile {
     dir: PathBuf,
 }
 
+fn load_ignored_paths(db: &Database) -> Vec<PathBuf> {
+    let raw = match db.get_setting("ignored_folders") {
+        Ok(Some(v)) => v,
+        _ => return Vec::new(),
+    };
+    let list: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    let mut out = Vec::new();
+    for s in list {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let p = PathBuf::from(trimmed);
+        if let Ok(canon) = std::fs::canonicalize(&p) {
+            out.push(canon);
+        }
+        out.push(p);
+    }
+    out
+}
+
+fn is_path_ignored(path: &Path, ignored: &[PathBuf]) -> bool {
+    if ignored.is_empty() {
+        return false;
+    }
+    if ignored.iter().any(|ig| path.starts_with(ig)) {
+        return true;
+    }
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        if ignored.iter().any(|ig| canon.starts_with(ig)) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn scan_library(db: &Database, root_path: &Path, cover_cache_dir: &Path) -> AppResult<ScanReport> {
     let started = Instant::now();
     std::fs::create_dir_all(cover_cache_dir)?;
+    let ignored_paths = load_ignored_paths(db);
+
+    if is_path_ignored(root_path, &ignored_paths) {
+        return Ok(ScanReport {
+            root_path: root_path.to_string_lossy().to_string(),
+            files_found: 0,
+            tracks_indexed: 0,
+            releases_indexed: 0,
+            errors: 0,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
 
     let audio_files: Vec<PathBuf> = WalkDir::new(root_path)
         .follow_links(true)
         .into_iter()
+        .filter_entry(|e| !is_path_ignored(e.path(), &ignored_paths))
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .map(|e| e.into_path())

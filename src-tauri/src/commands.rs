@@ -1,8 +1,9 @@
+use crate::audio::dsp::DspConfig;
 use crate::audio::AudioEngine;
 use crate::converter::{convert_tracks, ConversionOptions, ConversionReport};
 use crate::db::Database;
 use crate::error::AppResult;
-use crate::lyrics::{fetch_lrclib, load_local_lrc, load_lrc_file, LyricsResult};
+use crate::lyrics::{fetch_online_lyrics_multi, load_local_lrc, load_lrc_file, LyricsResult};
 use crate::models::{
     LibraryBackup, PlaybackState, PlaybackTick, Release, ReleaseDetail, ReleaseFilter, ScanReport,
     Shelf, Sticker,
@@ -107,6 +108,48 @@ pub fn list_library_folders(state: State<'_, AppState>) -> AppResult<Vec<String>
 #[tauri::command]
 pub async fn add_library_folder(state: State<'_, AppState>, path: String) -> AppResult<ScanReport> {
     scan_folder(state, path).await
+}
+
+fn load_ignored_folders(db: &Database) -> Vec<String> {
+    if let Ok(Some(raw)) = db.get_setting("ignored_folders") {
+        if let Ok(list) = serde_json::from_str::<Vec<String>>(&raw) {
+            return list;
+        }
+    }
+    Vec::new()
+}
+
+fn save_ignored_folders(db: &Database, folders: &[String]) -> AppResult<()> {
+    let json = serde_json::to_string(folders)?;
+    db.set_setting("ignored_folders", &json)
+}
+
+#[tauri::command]
+pub fn list_ignored_folders(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    Ok(load_ignored_folders(&state.db))
+}
+
+#[tauri::command]
+pub fn add_ignored_folder(state: State<'_, AppState>, path: String) -> AppResult<Vec<String>> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(load_ignored_folders(&state.db));
+    }
+    let mut folders = load_ignored_folders(&state.db);
+    if !folders.iter().any(|f| f == &trimmed) {
+        folders.push(trimmed.clone());
+        save_ignored_folders(&state.db, &folders)?;
+    }
+    let _ = state.db.remove_tracks_under_folder(&trimmed);
+    Ok(folders)
+}
+
+#[tauri::command]
+pub fn remove_ignored_folder(state: State<'_, AppState>, path: String) -> AppResult<Vec<String>> {
+    let mut folders = load_ignored_folders(&state.db);
+    folders.retain(|f| f != &path);
+    save_ignored_folders(&state.db, &folders)?;
+    Ok(folders)
 }
 
 #[tauri::command]
@@ -1159,6 +1202,16 @@ pub fn set_varispeed(state: State<'_, AppState>, speed: f32) -> PlaybackState {
 }
 
 #[tauri::command]
+pub fn get_dsp_config(state: State<'_, AppState>) -> AppResult<DspConfig> {
+    Ok(state.audio.get_dsp_config())
+}
+
+#[tauri::command]
+pub fn set_dsp_config(state: State<'_, AppState>, config: DspConfig) -> AppResult<DspConfig> {
+    Ok(state.audio.set_dsp_config(config))
+}
+
+#[tauri::command]
 pub fn set_gapless(state: State<'_, AppState>, enabled: bool) -> PlaybackState {
     state.audio.set_gapless(enabled)
 }
@@ -1644,8 +1697,13 @@ pub fn load_lrc_lyrics(lrc_path: String) -> AppResult<LyricsResult> {
 }
 
 #[tauri::command]
-pub async fn fetch_online_lyrics(artist: String, title: String) -> AppResult<LyricsResult> {
-    fetch_lrclib(&artist, &title).await
+pub async fn fetch_online_lyrics(
+    artist: String,
+    title: String,
+    source: Option<String>,
+    video_id: Option<String>,
+) -> AppResult<LyricsResult> {
+    fetch_online_lyrics_multi(&artist, &title, source.as_deref(), video_id.as_deref()).await
 }
 
 #[tauri::command]

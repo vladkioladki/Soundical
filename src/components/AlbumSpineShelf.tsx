@@ -395,18 +395,32 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
     }
   };
 
-  // Momentum-preserving RAF-coalesced wheel handler (smooth at 60–120fps on fast flicks!)
+  // Normalized wheel handler: discrete mouse wheel notches (Windows 100/120px) step strictly 1 album,
+  // while smooth trackpad gestures accumulate cleanly without skipping.
   const handleWheel = (e: React.WheelEvent) => {
     if (entries.length <= 1) return;
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (delta === 0) return;
+
+    const isDiscreteNotch = e.deltaMode !== 0 || Math.abs(delta) >= 50;
+    if (isDiscreteNotch) {
+      wheelAccum.current = 0;
+      if (wheelRaf.current) {
+        cancelAnimationFrame(wheelRaf.current);
+        wheelRaf.current = 0;
+      }
+      stepEntry(delta > 0 ? 1 : -1);
+      return;
+    }
+
     wheelAccum.current += delta;
     if (wheelRaf.current) return;
     wheelRaf.current = requestAnimationFrame(() => {
       wheelRaf.current = 0;
-      const THRESH = 42;
+      const THRESH = 64;
       const rawSteps = Math.trunc(wheelAccum.current / THRESH);
       if (rawSteps !== 0) {
-        const clamped = Math.max(-4, Math.min(4, rawSteps));
+        const clamped = Math.max(-1, Math.min(1, rawSteps));
         wheelAccum.current -= clamped * THRESH;
         stepEntry(clamped);
       }
@@ -452,7 +466,13 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
     return () => clearTimeout(t);
   }, [activeIndex, entries]);
 
-  const renderSpine = (entry: ShelfEntry, side: "left" | "right", distFromEdge: number, hasMore: boolean) => {
+  const renderSpine = (
+    entry: ShelfEntry,
+    side: "left" | "right",
+    distFromCenter: number,
+    sideCount: number,
+    hasMore: boolean
+  ) => {
     const th = getEntryTheme(entry);
     const customSpine =
       entry.kind === "album" ? parseCustomSpine(entry.release.custom_extras_json) : null;
@@ -475,18 +495,28 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
       entry.kind === "album" ? entry.release.cover_path : entry.releases[0]?.cover_path;
     const hasStickers = entry.kind === "album" && showStickers && entry.release.stickers.length > 0;
 
-    const isOuter = hasMore && distFromEdge === 0;
-    const isNearOuter = hasMore && distFromEdge === 1;
+    // Continuous Horizon / POV perspective: spines angle gently along the viewer's gaze
+    // as they recede toward the left/right horizon of one long physical shelf.
+    const t = Math.min(1, distFromCenter / Math.max(1, sideCount));
+    const povAngle = (side === "left" ? 1 : -1) * (t * 17);
+    const povZ = -(t * t) * 48;
+    const povScale = 1 - t * 0.055;
+    const povBright = 1 - t * (hasMore ? 0.2 : 0.1);
+    const povOpacity = hasMore && distFromCenter === sideCount ? 0.78 : 1 - t * 0.08;
+
     return (
       <button
         key={entry.id}
         className={`album-spine ${isPlaylist ? "is-playlist-spine" : ""} ${
           customSpine ? "has-custom-spine" : ""
-        } ${isOuter ? `is-edge-outer from-${side}` : isNearOuter ? "is-edge-near" : ""}`}
+        }`}
         style={{
           width: spineWidth,
           background: bgStyle,
           color: textColor,
+          transform: `translateZ(${povZ.toFixed(1)}px) rotateY(${povAngle.toFixed(1)}deg) scale(${povScale.toFixed(3)})`,
+          filter: `brightness(${povBright.toFixed(3)})`,
+          opacity: povOpacity,
         }}
         onClick={() => onSelectEntry(entry.id)}
         title={`${entry.title} — ${entry.subtitle}${entry.year ? ` (${entry.year})` : ""}`}
@@ -540,7 +570,9 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
       onTouchEnd={handleTouchEnd}
     >
       <div className={`spine-rack-row ${isFastScrolling ? "is-fast-scrolling" : ""}`}>
-        {leftEntries.map((entry, idx) => renderSpine(entry, "left", idx, hasMoreLeft))}
+        {leftEntries.map((entry, idx) =>
+          renderSpine(entry, "left", leftEntries.length - idx, leftEntries.length, hasMoreLeft)
+        )}
 
         {activeEntry.kind === "album" ? (
           <article
@@ -705,7 +737,7 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
         )}
 
         {rightEntries.map((entry, idx) =>
-          renderSpine(entry, "right", rightEntries.length - 1 - idx, hasMoreRight)
+          renderSpine(entry, "right", idx + 1, rightEntries.length, hasMoreRight)
         )}
       </div>
 

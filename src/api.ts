@@ -11,7 +11,9 @@ function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
 import type {
   ApplyTagsReport,
   ConversionReport,
+  DspConfig,
   LyricsResult,
+  LyricsSource,
   PlaybackState,
   PlaybackTick,
   Release,
@@ -39,6 +41,11 @@ export const api = {
   addLibraryFolder: (path: string) => invoke<ScanReport>("add_library_folder", { path }),
   removeLibraryFolder: (path: string, removeTracks = true) =>
     invoke<string[]>("remove_library_folder", { path, removeTracks }),
+  listIgnoredFolders: () => invoke<string[]>("list_ignored_folders"),
+  addIgnoredFolder: (path: string) => invoke<string[]>("add_ignored_folder", { path }),
+  removeIgnoredFolder: (path: string) => invoke<string[]>("remove_ignored_folder", { path }),
+  getDspConfig: () => invoke<DspConfig>("get_dsp_config"),
+  setDspConfig: (config: DspConfig) => invoke<DspConfig>("set_dsp_config", { config }),
   rescanFolder: (path: string) => invoke<ScanReport>("rescan_folder", { path }),
   rescanAllFolders: () => invoke<ScanReport>("rescan_all_folders"),
   getLastLibraryPath: () => invoke<string | null>("get_last_library_path"),
@@ -324,8 +331,18 @@ export const api = {
     invoke<LyricsResult | null>("get_local_lyrics", { audioPath }),
   loadLrcLyrics: (lrcPath: string) =>
     invoke<LyricsResult>("load_lrc_lyrics", { lrcPath }),
-  fetchOnlineLyrics: (artist: string, title: string) =>
-    invoke<LyricsResult>("fetch_online_lyrics", { artist, title }),
+  fetchOnlineLyrics: (
+    artist: string,
+    title: string,
+    source?: LyricsSource,
+    videoId?: string | null
+  ) =>
+    invoke<LyricsResult>("fetch_online_lyrics", {
+      artist,
+      title,
+      source: source ?? "auto",
+      videoId: videoId ?? null,
+    }),
   deleteReleases: (releaseIds: string[]) =>
     invoke<number>("delete_releases", { releaseIds }),
   mergeArtists: (sourceArtists: string[], targetArtist: string) =>

@@ -4,19 +4,23 @@ import {
   ChevronDown,
   Heart,
   Image as ImageIcon,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   Repeat,
   Repeat1,
+  RotateCcw,
   Shuffle,
   SkipBack,
   SkipForward,
+  Square,
   Type,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import { api, formatTime } from "../api";
-import type { LyricsResult, PlaybackState, Release, RepeatMode, Track } from "../types";
+import type { LyricsResult, LyricsSource, PlaybackState, Release, RepeatMode, Track } from "../types";
 import { useAlbumTheme } from "../utils/albumColor";
 import { AlbumCover } from "./AlbumCover";
 
@@ -26,7 +30,9 @@ interface NowPlayingOverlayProps {
   releaseTracks: Track[];
   allReleases: Release[];
   autoFetchLyrics: boolean;
+  straightCover: boolean;
   showAudioStats: boolean;
+  onToggleStraightCover: () => void;
   onClose: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -48,7 +54,9 @@ export function NowPlayingOverlay({
   releaseTracks,
   allReleases,
   autoFetchLyrics,
+  straightCover,
   showAudioStats,
+  onToggleStraightCover,
   onClose,
   onTogglePlay,
   onPrev,
@@ -62,10 +70,15 @@ export function NowPlayingOverlay({
   onPlayRelease,
 }: NowPlayingOverlayProps) {
   const [tab, setTab] = useState<OverlayTab>("now");
+  const [immersive, setImmersive] = useState(false);
   const [mobileShowCover, setMobileShowCover] = useState(false);
   const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
   const [busyLyrics, setBusyLyrics] = useState(false);
   const [lyricsMsg, setLyricsMsg] = useState<string | null>(null);
+  const [lyricsSource, setLyricsSource] = useState<LyricsSource>("auto");
+  const [customArtist, setCustomArtist] = useState("");
+  const [customTitle, setCustomTitle] = useState("");
+  const [showLyricsTools, setShowLyricsTools] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const progressRef = useRef<HTMLDivElement | null>(null);
@@ -78,18 +91,28 @@ export function NowPlayingOverlay({
   const liked = (track?.rating ?? 0) >= 4;
   const queue = playback.queue ?? [];
 
+  const trackVideoId =
+    track?.file_path.startsWith("ytm://") ? track.file_path.slice("ytm://".length) : null;
+
   useEffect(() => {
     setLyrics(null);
     setLyricsMsg(null);
+    setCustomArtist(track?.artist ?? currentRelease?.artist ?? "");
+    setCustomTitle(track?.title ?? "");
     if (!track) return;
     let cancelled = false;
     void api.getLocalLyrics(track.file_path).then((res) => {
       if (cancelled) return;
       if (res) {
         setLyrics(res);
-      } else if (autoFetchLyrics) {
+      } else if (autoFetchLyrics || immersive) {
         void api
-          .fetchOnlineLyrics(track.artist ?? currentRelease?.artist ?? "", track.title)
+          .fetchOnlineLyrics(
+            track.artist ?? currentRelease?.artist ?? "",
+            track.title,
+            "auto",
+            trackVideoId
+          )
           .then((online) => {
             if (!cancelled && online.source !== "none") setLyrics(online);
           })
@@ -99,7 +122,7 @@ export function NowPlayingOverlay({
     return () => {
       cancelled = true;
     };
-  }, [track?.id, autoFetchLyrics]);
+  }, [track?.id, autoFetchLyrics, immersive]);
 
   let activeIdx = -1;
   if (lyrics?.synced) {
@@ -130,19 +153,20 @@ export function NowPlayingOverlay({
     }
   };
 
-  const handleFetchOnline = async () => {
+  const handleFetchOnline = async (overrideSource?: LyricsSource) => {
     if (!track) return;
+    const src = overrideSource ?? lyricsSource;
     setBusyLyrics(true);
     setLyricsMsg(null);
     try {
-      const res = await api.fetchOnlineLyrics(
-        track.artist ?? currentRelease?.artist ?? "",
-        track.title
-      );
+      const qArtist = customArtist.trim() || track.artist || currentRelease?.artist || "";
+      const qTitle = customTitle.trim() || track.title;
+      const res = await api.fetchOnlineLyrics(qArtist, qTitle, src, trackVideoId);
       if (res.source === "none") {
-        setLyricsMsg("Текст не знайдено на LRCLIB");
+        setLyricsMsg(`Текст не знайдено (${src === "auto" ? "усі джерела" : src}). Спробуйте інше джерело або змініть запит.`);
       } else {
         setLyrics(res);
+        setShowLyricsTools(false);
       }
     } catch (err) {
       setLyricsMsg(String(err));
@@ -186,7 +210,7 @@ export function NowPlayingOverlay({
 
   return (
     <div
-      className="nowplaying-overlay"
+      className={`nowplaying-overlay ${immersive ? "is-immersive" : ""}`}
       style={{ background: theme.backdropBg }}
       onClick={() => {
         if (volOpen) setVolOpen(false);
@@ -209,34 +233,58 @@ export function NowPlayingOverlay({
         }
       }}
     >
-      {/* Top 4 floating pills */}
+      {/* Top bar */}
       <header className="np-topbar">
-        <nav className="np-pills">
-          {(
-            [
-              { id: "now", label: "Now Playing" },
-              { id: "tracks", label: "Tracks" },
-              { id: "queue", label: "Queue" },
-              { id: "similar", label: "Similar" },
-            ] as { id: OverlayTab; label: string }[]
-          ).map((item) => (
-            <button
-              key={item.id}
-              className={`np-pill ${tab === item.id ? "active" : ""}`}
-              onClick={() => setTab(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+        {!immersive && (
+          <nav className="np-pills">
+            {(
+              [
+                { id: "now", label: "Now Playing" },
+                { id: "tracks", label: "Tracks" },
+                { id: "queue", label: "Queue" },
+                { id: "similar", label: "Similar" },
+              ] as { id: OverlayTab; label: string }[]
+            ).map((item) => (
+              <button
+                key={item.id}
+                className={`np-pill ${tab === item.id ? "active" : ""}`}
+                onClick={() => setTab(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        )}
 
-        <button
-          className="np-mobile-toggle"
-          onClick={() => setMobileShowCover((v) => !v)}
-          title={mobileShowCover ? "Показати текст" : "Показати обкладинку"}
-        >
-          {mobileShowCover ? <Type size={16} /> : <ImageIcon size={16} />}
-        </button>
+        <div className="np-topbar-tools">
+          <button
+            className={`np-tool-btn ${straightCover ? "active" : ""}`}
+            onClick={onToggleStraightCover}
+            title={straightCover ? "Повернути нахил обкладинки" : "Вирівняти обкладинку рівно"}
+          >
+            {straightCover ? <RotateCcw size={14} /> : <Square size={14} />}
+            <span>{straightCover ? "Рівно" : "Нахил"}</span>
+          </button>
+          <button
+            className={`np-tool-btn ${immersive ? "active" : ""}`}
+            onClick={() => {
+              const next = !immersive;
+              setImmersive(next);
+              if (next) setTab("now");
+            }}
+            title={immersive ? "Вийти з імерсивного режиму" : "Імерсивний режим (тільки обкладинка, назва і слова)"}
+          >
+            {immersive ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            <span>{immersive ? "Вийти" : "Імерсивний"}</span>
+          </button>
+          <button
+            className="np-mobile-toggle"
+            onClick={() => setMobileShowCover((v) => !v)}
+            title={mobileShowCover ? "Показати текст" : "Показати обкладинку"}
+          >
+            {mobileShowCover ? <Type size={16} /> : <ImageIcon size={16} />}
+          </button>
+        </div>
       </header>
 
       {/* Main 2-column stage */}
@@ -273,6 +321,66 @@ export function NowPlayingOverlay({
 
           {tab === "now" && (
             <div className="np-lyrics-scroll">
+              {!immersive && (
+                <div className="np-lyrics-toolbar">
+                  <span className="np-lyrics-source-badge">
+                    {lyrics
+                      ? `Джерело: ${lyrics.source}${lyrics.synced ? " · синхронний" : " · текст"}`
+                      : "Джерела тексту"}
+                  </span>
+                  <button
+                    className="np-toolbar-toggle"
+                    onClick={() => setShowLyricsTools((v) => !v)}
+                  >
+                    {showLyricsTools ? "Сховати пошук" : "Інше джерело / .lrc"}
+                  </button>
+                </div>
+              )}
+
+              {!immersive && (showLyricsTools || (!lyrics?.synced && !lyrics?.raw_text)) && (
+                <div className="np-lyrics-search-panel">
+                  <div className="np-lyrics-inputs">
+                    <input
+                      type="text"
+                      value={customArtist}
+                      onChange={(e) => setCustomArtist(e.target.value)}
+                      placeholder="Виконавець..."
+                    />
+                    <input
+                      type="text"
+                      value={customTitle}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                      placeholder="Назва треку..."
+                    />
+                  </div>
+                  <div className="np-lyrics-actions">
+                    <select
+                      className="np-source-select"
+                      value={lyricsSource}
+                      onChange={(e) => setLyricsSource(e.target.value as LyricsSource)}
+                    >
+                      <option value="auto">Авто (усі джерела)</option>
+                      <option value="lrclib">LRCLIB (точний)</option>
+                      <option value="lrclib_search">LRCLIB (пошук)</option>
+                      <option value="netease">NetEase (LRC)</option>
+                      <option value="lyrics_ovh">Lyrics.ovh</option>
+                      {trackVideoId && <option value="ytmusic">YouTube Music</option>}
+                    </select>
+                    <button
+                      className="np-action-btn"
+                      onClick={() => void handleFetchOnline()}
+                      disabled={busyLyrics || !track}
+                    >
+                      {busyLyrics ? "Пошук..." : "Знайти текст"}
+                    </button>
+                    <button className="np-action-btn" onClick={() => void handleLoadLocal()}>
+                      Файл .lrc / .txt
+                    </button>
+                  </div>
+                  {lyricsMsg && <span className="np-lyrics-msg">{lyricsMsg}</span>}
+                </div>
+              )}
+
               {lyrics?.synced && lyrics.lines.length > 0 ? (
                 lyrics.lines.map((line, idx) => {
                   const active = idx === activeIdx;
@@ -290,24 +398,7 @@ export function NowPlayingOverlay({
                 })
               ) : lyrics?.raw_text ? (
                 <pre className="np-lyrics-plain">{lyrics.raw_text}</pre>
-              ) : (
-                <div className="np-lyrics-empty">
-                  <p>Синхронний текст пісні ще не завантажено.</p>
-                  <div className="np-lyrics-actions">
-                    <button
-                      className="np-action-btn"
-                      onClick={() => void handleFetchOnline()}
-                      disabled={busyLyrics || !track}
-                    >
-                      {busyLyrics ? "Пошук..." : "Знайти текст (LRCLIB)"}
-                    </button>
-                    <button className="np-action-btn" onClick={() => void handleLoadLocal()}>
-                      Відкрити .lrc
-                    </button>
-                  </div>
-                  {lyricsMsg && <span className="np-lyrics-msg">{lyricsMsg}</span>}
-                </div>
-              )}
+              ) : null}
             </div>
           )}
 
@@ -381,7 +472,7 @@ export function NowPlayingOverlay({
         </div>
 
         <div className="np-right">
-          <div className="np-tilted-art">
+          <div className={`np-tilted-art ${straightCover || immersive ? "is-straight" : ""}`}>
             <AlbumCover
               coverPath={currentRelease?.cover_path}
               title={currentRelease?.title ?? "Soundical"}

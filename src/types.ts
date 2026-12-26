@@ -268,6 +268,7 @@ export interface AppSettings {
   gapless: boolean;
   replayGainMode: ReplayGainMode;
   autoFetchLyrics: boolean;
+  straightLyricsCover: boolean;
   showAudioStats: boolean;
 
   // YouTube Music (hybrid streaming + downloader + Premium account)
@@ -327,10 +328,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
   gapless: true,
   replayGainMode: "off",
-  autoFetchLyrics: false,
+  autoFetchLyrics: true,
+  straightLyricsCover: false,
   showAudioStats: true,
 
-  ytMusicEnabled: false,
+  ytMusicEnabled: true,
   ytMusicProvider: "auto",
   ytMusicPipedInstance: "https://pipedapi.kavin.rocks",
   ytAuthMode: "none",
@@ -429,4 +431,31 @@ export interface ConversionReport {
   failed: number;
   output_files: string[];
   errors: string[];
+}
+
+export type EqMode = "8band" | "graphic" | "parametric";
+export type EqFilterType = "peaking" | "lowshelf" | "highshelf";
+export type ReverbPreset = "room" | "hall" | "plate" | "cathedral" | "lofi_tape" | "spring";
+export type LyricsSource = "auto" | "lrclib" | "lrclib_search" | "netease" | "lyrics_ovh" | "ytmusic";
+
+export interface EqBandConfig {
+  filter_type: EqFilterType;
+  freq_hz: number;
+  gain_db: number;
+  q: number;
+}
+
+export interface DspConfig {
+  eq_enabled: boolean;
+  eq_mode: EqMode;
+  preamp_db: number;
+  eq_bands: EqBandConfig[];
+  varispeed_enabled: boolean;
+  varispeed: number;
+  reverb_enabled: boolean;
+  reverb_preset: ReverbPreset;
+  reverb_mix: number;
+  reverb_decay: number;
+  reverb_damping: number;
+  crossfade_sec: number;
 }

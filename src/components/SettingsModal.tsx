@@ -50,12 +50,15 @@ interface SettingsModalProps {
   scanning: boolean;
   hasDetail: boolean;
   libraryFolders: string[];
+  ignoredFolders: string[];
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onResetSettings: () => void;
   onAddFolder: () => void;
   onRescanFolder: (path: string) => void;
   onRescanAllFolders: () => void;
   onRemoveFolder: (path: string) => void;
+  onAddIgnoredFolder: () => void;
+  onRemoveIgnoredFolder: (path: string) => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
   onClearLibrary: () => void;
@@ -92,12 +95,15 @@ export function SettingsModal({
   scanning,
   hasDetail,
   libraryFolders,
+  ignoredFolders,
   onUpdateSettings,
   onResetSettings,
   onAddFolder,
   onRescanFolder,
   onRescanAllFolders,
   onRemoveFolder,
+  onAddIgnoredFolder,
+  onRemoveIgnoredFolder,
   onExportBackup,
   onImportBackup,
   onClearLibrary,
@@ -734,6 +740,46 @@ export function SettingsModal({
                             className="danger-icon-btn"
                             onClick={() => onRemoveFolder(folder)}
                             title="Видалити папку з бібліотеки"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="settings-divider" />
+
+                <div className="settings-row-inline">
+                  <span className="settings-label">
+                    Ігноровані папки ({ignoredFolders.length})
+                  </span>
+                  <button onClick={onAddIgnoredFolder} disabled={scanning}>
+                    <FolderPlus size={14} />
+                    <span>Ігнорувати папку</span>
+                  </button>
+                </div>
+                <p className="settings-hint">
+                  Усі файли в цих папках і в усіх їхніх підпапках будуть ігноруватися при скануванні та вилучені з бібліотеки.
+                </p>
+
+                <div className="folder-list">
+                  {ignoredFolders.length === 0 ? (
+                    <div className="status-banner">
+                      Немає ігнорованих папок.
+                    </div>
+                  ) : (
+                    ignoredFolders.map((folder) => (
+                      <div key={folder} className="folder-row">
+                        <span className="mono truncate" title={folder}>
+                          {folder}
+                        </span>
+                        <div className="folder-actions">
+                          <button
+                            className="danger-icon-btn"
+                            onClick={() => onRemoveIgnoredFolder(folder)}
+                            title="Прибрати зі списку ігнорування"
                           >
                             <Trash2 size={13} />
                           </button>

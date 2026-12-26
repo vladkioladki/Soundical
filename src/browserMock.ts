@@ -73,6 +73,26 @@ let mockLibraryFolders: string[] = [
   "/home/vladki/Desktop/Stuff/AI/Soundical/Music",
   "/home/vladki/Music/VinylRips",
 ];
+let mockIgnoredFolders: string[] = [];
+let mockDspConfig = {
+  eq_enabled: false,
+  eq_mode: "8band",
+  preamp_db: 0,
+  eq_bands: [60, 170, 310, 600, 1000, 3000, 6000, 12000].map((f) => ({
+    filter_type: "peaking",
+    freq_hz: f,
+    gain_db: 0,
+    q: 1.4,
+  })),
+  varispeed_enabled: false,
+  varispeed: 1.0,
+  reverb_enabled: false,
+  reverb_preset: "hall",
+  reverb_mix: 0.28,
+  reverb_decay: 0.65,
+  reverb_damping: 0.45,
+  crossfade_sec: 0,
+};
 
 let releases: Release[] = [
   {
@@ -657,6 +677,28 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       const p = String(args.path ?? "");
       mockLibraryFolders = mockLibraryFolders.filter((f) => f !== p);
       return [...mockLibraryFolders] as T;
+    }
+    case "list_ignored_folders":
+      return [...mockIgnoredFolders] as T;
+    case "add_ignored_folder": {
+      const p = String(args.path ?? "").trim();
+      if (p && !mockIgnoredFolders.includes(p)) {
+        mockIgnoredFolders = [...mockIgnoredFolders, p];
+      }
+      return [...mockIgnoredFolders] as T;
+    }
+    case "remove_ignored_folder": {
+      const p = String(args.path ?? "");
+      mockIgnoredFolders = mockIgnoredFolders.filter((f) => f !== p);
+      return [...mockIgnoredFolders] as T;
+    }
+    case "get_dsp_config":
+      return { ...mockDspConfig, eq_bands: mockDspConfig.eq_bands.map((b) => ({ ...b })) } as T;
+    case "set_dsp_config": {
+      if (args.config && typeof args.config === "object") {
+        mockDspConfig = args.config as typeof mockDspConfig;
+      }
+      return { ...mockDspConfig, eq_bands: mockDspConfig.eq_bands.map((b) => ({ ...b })) } as T;
     }
     case "rescan_folder":
       return {

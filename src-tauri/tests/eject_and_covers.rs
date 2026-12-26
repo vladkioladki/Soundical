@@ -525,3 +525,48 @@ fn logger_and_nonblocking_ytm_enqueue() {
         let _ = engine.enqueue_next(make_yt("dQw4w9WgXcQ", "Only"));
     }
 }
+
+
+#[test]
+fn dsp_defaults_off_and_processes_eq_and_reverb_cleanly() {
+    use soundical_lib::audio::dsp::{DspConfig, DspProcessor, EqBandConfig};
+
+    let mut proc = DspProcessor::new(48_000);
+    let cfg = proc.config();
+    assert!(!cfg.eq_enabled, "EQ must be OFF by default");
+    assert!(!cfg.varispeed_enabled, "Varispeed must be OFF by default");
+    assert!(!cfg.reverb_enabled, "Reverb must be OFF by default");
+
+    // Bypass when OFF leaves audio bit-identical
+    let orig = vec![0.25f32, -0.25, 0.5, -0.5, 0.1, -0.1, 0.0, 0.0];
+    let mut buf = orig.clone();
+    proc.process_interleaved(&mut buf);
+    assert_eq!(buf, orig);
+
+    // Enable parametric EQ + Cathedral Reverb and verify finite, altered output
+    let mut active = DspConfig::default();
+    active.eq_enabled = true;
+    active.eq_mode = "parametric".to_string();
+    active.eq_bands = vec![
+        EqBandConfig { filter_type: "lowshelf".into(), freq_hz: 100.0, gain_db: 6.0, q: 0.7 },
+        EqBandConfig { filter_type: "peaking".into(), freq_hz: 1000.0, gain_db: -3.0, q: 1.4 },
+        EqBandConfig { filter_type: "highshelf".into(), freq_hz: 8000.0, gain_db: 4.0, q: 0.7 },
+    ];
+    active.reverb_enabled = true;
+    active.reverb_preset = "cathedral".to_string();
+    active.reverb_mix = 0.45;
+    active.reverb_decay = 0.85;
+    proc.apply_config(active);
+
+    let mut stereo = vec![0.0f32; 4096 * 2];
+    for i in 0..512 {
+        let s = (i as f32 * 0.08).sin() * 0.4;
+        stereo[i * 2] = s;
+        stereo[i * 2 + 1] = s;
+    }
+    proc.process_interleaved(&mut stereo);
+    assert!(stereo.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+    // Tail after impulse should contain non-zero reverb decay
+    let tail_energy: f32 = stereo[2000 * 2..3500 * 2].iter().map(|v| v.abs()).sum();
+    assert!(tail_energy > 0.01, "expected audible reverb tail, got {tail_energy}");
+}

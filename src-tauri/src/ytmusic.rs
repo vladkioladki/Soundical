@@ -2163,6 +2163,7 @@ pub async fn resolve_visionos_stream(video_id: &str) -> AppResult<YtStreamInfo> 
         .and_then(|v| v.as_array())
         .ok_or_else(|| AppError::Audio("VISIONOS missing adaptiveFormats".to_string()))?;
 
+    let prefer_mp4 = !crate::audio::decoder::ffmpeg_available();
     let mut best: Option<(u8, u64, String, u32)> = None;
     for f in formats {
         let mime = f.get("mimeType").and_then(|v| v.as_str()).unwrap_or("");
@@ -2175,20 +2176,29 @@ pub async fn resolve_visionos_stream(video_id: &str) -> AppResult<YtStreamInfo> 
         if !url.starts_with("http://") && !url.starts_with("https://") {
             continue;
         }
-        let is_opus = if mime.contains("opus") || f.get("itag").and_then(|v| v.as_u64()) == Some(251) {
-            1u8
+        let pref_score = if prefer_mp4 {
+            // Pure-Rust Symphonia decodes MP4/AAC (itag 140/141) natively without ffmpeg!
+            if mime.contains("mp4") || matches!(f.get("itag").and_then(|v| v.as_u64()), Some(140) | Some(141)) {
+                2u8
+            } else if mime.contains("opus") {
+                0u8
+            } else {
+                1u8
+            }
+        } else if mime.contains("opus") || f.get("itag").and_then(|v| v.as_u64()) == Some(251) {
+            2u8
         } else {
-            0u8
+            1u8
         };
         let bitrate = f.get("bitrate").and_then(|v| v.as_u64()).unwrap_or(0);
-        let key = (is_opus, bitrate);
+        let key = (pref_score, bitrate);
         let replace = match best {
             Some((bo, bb, _, _)) => key > (bo, bb),
             None => true,
         };
         if replace {
             best = Some((
-                is_opus,
+                pref_score,
                 bitrate,
                 url.to_string(),
                 (bitrate / 1000).max(64) as u32,

@@ -1,20 +1,229 @@
 use crate::error::{AppError, AppResult};
 use crossbeam_channel::{bounded, Receiver, TryRecvError};
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
+use std::time::Duration;
 use symphonia::core::audio::{SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
+
+/// Cached check whether `ffmpeg` is installed and callable on this system.
+/// Always false on Android so pure-Rust Symphonia HTTP streaming is used.
+pub fn ffmpeg_available() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        false
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        static HAS_FFMPEG: OnceLock<bool> = OnceLock::new();
+        *HAS_FFMPEG.get_or_init(|| {
+            let mut cmd = Command::new("ffmpeg");
+            cmd.arg("-version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            }
+            cmd.status().map(|s| s.success()).unwrap_or(false)
+        })
+    }
+}
+
+/// Pure-Rust HTTP Range MediaSource for Symphonia (enables native YT Music M4A/AAC
+/// streaming & seeking on Windows, Linux, and Android with ZERO ffmpeg dependency).
+struct HttpRangeSource {
+    client: reqwest::blocking::Client,
+    url: String,
+    user_agent: Option<String>,
+    extra_headers: Vec<(String, String)>,
+    total_len: Option<u64>,
+    pos: u64,
+    buf: Vec<u8>,
+    buf_start: u64,
+}
+
+impl HttpRangeSource {
+    const CHUNK_SIZE: u64 = 256 * 1024; // 256 KB sliding buffer
+
+    fn open(url: &str, http_opts: Option<&HttpStreamOpts>) -> AppResult<Self> {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| AppError::Audio(format!("HTTP client error: {e}")))?;
+
+        let user_agent = http_opts
+            .and_then(|o| o.user_agent.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                Some(
+                    "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+                        .to_string(),
+                )
+            });
+
+        let mut extra_headers = Vec::new();
+        if let Some(raw) = http_opts.and_then(|o| o.extra_headers.as_deref()) {
+            for line in raw.lines() {
+                if let Some((k, v)) = line.split_once(':') {
+                    let kk = k.trim();
+                    let vv = v.trim();
+                    if !kk.is_empty() && !vv.is_empty() {
+                        extra_headers.push((kk.to_string(), vv.to_string()));
+                    }
+                }
+            }
+        }
+
+        let mut src = Self {
+            client,
+            url: url.to_string(),
+            user_agent,
+            extra_headers,
+            total_len: None,
+            pos: 0,
+            buf: Vec::new(),
+            buf_start: 0,
+        };
+        // Prefetch initial chunk + discover total Content-Length in a single round-trip.
+        src.fetch_chunk(0, 64 * 1024)
+            .map_err(|e| AppError::Audio(format!("HTTP stream open failed: {e}")))?;
+        Ok(src)
+    }
+
+    fn fetch_chunk(&mut self, start: u64, size: u64) -> io::Result<()> {
+        let end = match self.total_len {
+            Some(total) if start >= total => {
+                self.buf.clear();
+                self.buf_start = start;
+                return Ok(());
+            }
+            Some(total) => (start + size - 1).min(total - 1),
+            None => start + size - 1,
+        };
+
+        let mut req = self
+            .client
+            .get(&self.url)
+            .header("Range", format!("bytes={start}-{end}"));
+        if let Some(ua) = &self.user_agent {
+            req = req.header("User-Agent", ua);
+        }
+        for (k, v) in &self.extra_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+
+        let resp = req
+            .send()
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("HTTP request failed: {e}")))?;
+        let status = resp.status();
+        if !status.is_success() && status.as_u16() != 206 {
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                format!("HTTP stream status {}", status.as_u16()),
+            ));
+        }
+
+        if self.total_len.is_none() {
+            if let Some(cr) = resp
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+            {
+                if let Some((_, total_str)) = cr.split_once('/') {
+                    if let Ok(total) = total_str.trim().parse::<u64>() {
+                        self.total_len = Some(total);
+                    }
+                }
+            } else if status.as_u16() == 200 {
+                if let Some(cl) = resp.content_length() {
+                    self.total_len = Some(cl);
+                }
+            }
+        }
+
+        let bytes = resp
+            .bytes()
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("HTTP read failed: {e}")))?;
+        self.buf = bytes.to_vec();
+        self.buf_start = if status.as_u16() == 200 { 0 } else { start };
+        Ok(())
+    }
+}
+
+impl Read for HttpRangeSource {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        if let Some(total) = self.total_len {
+            if self.pos >= total {
+                return Ok(0);
+            }
+        }
+        let buf_end = self.buf_start + self.buf.len() as u64;
+        if self.pos < self.buf_start || self.pos >= buf_end {
+            self.fetch_chunk(self.pos, Self::CHUNK_SIZE)?;
+        }
+        let new_end = self.buf_start + self.buf.len() as u64;
+        if self.pos < self.buf_start || self.pos >= new_end {
+            return Ok(0);
+        }
+        let offset = (self.pos - self.buf_start) as usize;
+        let avail = self.buf.len() - offset;
+        let n = avail.min(out.len());
+        out[..n].copy_from_slice(&self.buf[offset..offset + n]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for HttpRangeSource {
+    fn seek(&mut self, style: SeekFrom) -> io::Result<u64> {
+        let target: i64 = match style {
+            SeekFrom::Start(p) => p as i64,
+            SeekFrom::Current(delta) => self.pos as i64 + delta,
+            SeekFrom::End(delta) => {
+                let total = self.total_len.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::Unsupported, "unknown stream length")
+                })?;
+                total as i64 + delta
+            }
+        };
+        if target < 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "negative seek position",
+            ));
+        }
+        self.pos = target as u64;
+        Ok(self.pos)
+    }
+}
+
+impl MediaSource for HttpRangeSource {
+    fn is_seekable(&self) -> bool {
+        self.total_len.is_some()
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.total_len
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct HttpStreamOpts {
@@ -52,20 +261,16 @@ pub fn open_decoder_with_headers(
         || path_str.starts_with("ytm://")
     {
         #[cfg(not(target_os = "android"))]
-        {
-            return Ok(Box::new(FfmpegDecoder::open_with_opts(
-                path,
-                fallback_duration_ms,
-                http_opts,
-            )?));
+        if ffmpeg_available() {
+            if let Ok(dec) = FfmpegDecoder::open_with_opts(path, fallback_duration_ms, http_opts) {
+                return Ok(Box::new(dec));
+            }
         }
-        #[cfg(target_os = "android")]
-        {
-            let _ = http_opts;
-            return Err(AppError::Audio(
-                "HTTP streaming requires ffmpeg (desktop only).".to_string(),
-            ));
-        }
+        return Ok(Box::new(SymphoniaDecoder::open_http(
+            &path_str,
+            fallback_duration_ms,
+            http_opts,
+        )?));
     }
 
     match SymphoniaDecoder::open(path, fallback_duration_ms) {
@@ -122,6 +327,26 @@ impl SymphoniaDecoder {
             hint.with_extension(ext);
         }
 
+        Self::open_mss(mss, hint, fallback_duration_ms)
+    }
+
+    pub fn open_http(
+        url: &str,
+        fallback_duration_ms: u64,
+        http_opts: Option<&HttpStreamOpts>,
+    ) -> AppResult<Self> {
+        let src = HttpRangeSource::open(url, http_opts)?;
+        let mss = MediaSourceStream::new(Box::new(src), Default::default());
+        let mut hint = Hint::new();
+        if url.contains("mime=audio%2Fmp4") || url.contains("itag=140") || url.contains("itag=141") {
+            hint.with_extension("m4a");
+        } else if url.contains("mime=audio%2Fwebm") || url.contains("itag=251") {
+            hint.with_extension("webm");
+        }
+        Self::open_mss(mss, hint, fallback_duration_ms)
+    }
+
+    fn open_mss(mss: MediaSourceStream, hint: Hint, fallback_duration_ms: u64) -> AppResult<Self> {
         let probed = symphonia::default::get_probe()
             .format(
                 &hint,

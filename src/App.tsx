@@ -21,6 +21,7 @@ import { api } from "./api";
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type DspConfig,
   type LibraryTab,
   type PlaybackState,
   type Release,
@@ -43,6 +44,7 @@ import { NowPlayingOverlay } from "./components/NowPlayingOverlay";
 import { ArtistsView, PlaylistsView, SongsListView } from "./components/LibraryViews";
 import { AlbumDetailSheet, type DetailSheetMode } from "./components/AlbumDetailSheet";
 import { SettingsModal } from "./components/SettingsModal";
+import { SoundFxModal } from "./components/SoundFxModal";
 import { BatchToolsModal } from "./components/BatchToolsModal";
 import { LibraryEditModal } from "./components/LibraryEditModal";
 import { ImageEditorModal, type EditTarget } from "./components/ImageEditorModal";
@@ -100,6 +102,27 @@ export function App() {
   const [shelves, setShelves] = useState<Shelf[]>([]);
   const [stickers, setStickers] = useState<Sticker[]>([]);
   const [libraryFolders, setLibraryFolders] = useState<string[]>([]);
+  const [ignoredFolders, setIgnoredFolders] = useState<string[]>([]);
+  const [fxOpen, setFxOpen] = useState(false);
+  const [dspConfig, setDspConfig] = useState<DspConfig>({
+    eq_enabled: false,
+    eq_mode: "8band",
+    preamp_db: 0,
+    eq_bands: [60, 170, 310, 600, 1000, 3000, 6000, 12000].map((f) => ({
+      filter_type: "peaking",
+      freq_hz: f,
+      gain_db: 0,
+      q: 1.4,
+    })),
+    varispeed_enabled: false,
+    varispeed: 1.0,
+    reverb_enabled: false,
+    reverb_preset: "hall",
+    reverb_mix: 0.28,
+    reverb_decay: 0.65,
+    reverb_damping: 0.45,
+    crossfade_sec: 0,
+  });
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
@@ -215,24 +238,27 @@ export function App() {
   }, [settings.ytMusicEnabled, activeTab]);
 
   const refreshLibrary = useCallback(async () => {
-    const [rels, allTrk, sh, stk, folders] = await Promise.all([
+    const [rels, allTrk, sh, stk, folders, ignored] = await Promise.all([
       api.listReleases(),
       api.listAllTracks(),
       api.listShelves(),
       api.listStickers(),
       api.listLibraryFolders(),
+      api.listIgnoredFolders(),
     ]);
     setReleases(rels);
     setTracks(allTrk);
     setShelves(sh);
     setStickers(stk);
     setLibraryFolders(Array.isArray(folders) ? folders : []);
+    setIgnoredFolders(Array.isArray(ignored) ? ignored : []);
     return rels;
   }, []);
 
   useEffect(() => {
     void refreshLibrary();
     void api.getPlaybackState().then(setPlayback);
+    void api.getDspConfig().then(setDspConfig).catch(() => {});
   }, [refreshLibrary]);
 
   const lastErrorRef = useRef<string | null>(null);
@@ -867,6 +893,44 @@ export function App() {
     }
   };
 
+  const handleAddIgnoredFolder = async () => {
+    let picked: string | null = null;
+    if (inTauri) {
+      const res = await open({
+        directory: true,
+        multiple: false,
+        title: "Виберіть папку для ігнорування (разом із підпапками)",
+      });
+      if (!res || Array.isArray(res)) return;
+      picked = res;
+    } else {
+      picked = `/Music/Ignored-${ignoredFolders.length + 1}`;
+    }
+    try {
+      const updated = await api.addIgnoredFolder(picked);
+      setIgnoredFolders(updated);
+      showToast("Папку додано до ігнорованих, треки вилучено");
+      await refreshLibrary();
+    } catch (err) {
+      showToast(`Помилка: ${String(err)}`);
+    }
+  };
+
+  const handleRemoveIgnoredFolder = async (folder: string) => {
+    try {
+      const updated = await api.removeIgnoredFolder(folder);
+      setIgnoredFolders(updated);
+      showToast("Папку прибрано зі списку ігнорування (зробіть рескан за потреби)");
+    } catch (err) {
+      showToast(`Помилка: ${String(err)}`);
+    }
+  };
+
+  const handleDspChange = useCallback((next: DspConfig) => {
+    setDspConfig(next);
+    void api.setDspConfig(next).catch(() => {});
+  }, []);
+
   const handleRemoveFolder = async (folder: string) => {
     try {
       await api.removeLibraryFolder(folder, true);
@@ -1383,6 +1447,13 @@ export function App() {
               setSheetOpen(true);
             }
           }}
+          fxActive={
+            dspConfig.eq_enabled ||
+            dspConfig.varispeed_enabled ||
+            dspConfig.reverb_enabled ||
+            dspConfig.crossfade_sec > 0.05
+          }
+          onOpenFx={() => setFxOpen(true)}
         />
       )}
 
@@ -1438,7 +1509,11 @@ export function App() {
           releaseTracks={currentReleaseTracks}
           allReleases={releases}
           autoFetchLyrics={settings.autoFetchLyrics}
+          straightCover={settings.straightLyricsCover}
           showAudioStats={settings.showAudioStats}
+          onToggleStraightCover={() =>
+            updateSettings({ straightLyricsCover: !settings.straightLyricsCover })
+          }
           onClose={() => setNowPlayingOpen(false)}
           onTogglePlay={() => void togglePlayPause()}
           onPrev={() => void api.prev().then(setPlayback)}
@@ -1525,12 +1600,15 @@ export function App() {
           scanning={scanning}
           hasDetail={Boolean(detail)}
           libraryFolders={libraryFolders}
+          ignoredFolders={ignoredFolders}
           onUpdateSettings={updateSettings}
           onResetSettings={resetSettings}
           onAddFolder={() => void handleAddFolder()}
           onRescanFolder={(p) => void handleRescanFolder(p)}
           onRescanAllFolders={() => void handleRescanAllFolders()}
           onRemoveFolder={(p) => void handleRemoveFolder(p)}
+          onAddIgnoredFolder={() => void handleAddIgnoredFolder()}
+          onRemoveIgnoredFolder={(p) => void handleRemoveIgnoredFolder(p)}
           onExportBackup={() => void handleExportBackup()}
           onImportBackup={() => void handleImportBackup()}
           onClearLibrary={() =>
@@ -1558,6 +1636,13 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+
+      <SoundFxModal
+        open={fxOpen}
+        config={dspConfig}
+        onChange={handleDspChange}
+        onClose={() => setFxOpen(false)}
+      />
 
       {toolsOpen && detail && (
         <>

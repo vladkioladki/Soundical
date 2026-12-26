@@ -10,6 +10,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -32,6 +33,8 @@ interface FloatingPlayerDockProps {
   onToggleLike: (track: Track) => void;
   onVolume: (v: number) => void;
   onToggleQueue: () => void;
+  fxActive?: boolean;
+  onOpenFx?: () => void;
 }
 
 export const FloatingPlayerDock = memo(function FloatingPlayerDock({
@@ -49,6 +52,8 @@ export const FloatingPlayerDock = memo(function FloatingPlayerDock({
   onToggleLike,
   onVolume,
   onToggleQueue,
+  fxActive = false,
+  onOpenFx,
 }: FloatingPlayerDockProps) {
   const [volOpen, setVolOpen] = useState(false);
   const progRef = useRef<HTMLDivElement | null>(null);
@@ -232,6 +237,19 @@ export const FloatingPlayerDock = memo(function FloatingPlayerDock({
             </div>
           )}
         </div>
+
+        {/* Sound FX (EQ / Varispeed / Reverb) */}
+        {onOpenFx && (
+          <button
+            className={`dock-pill dock-icon-btn ${fxActive ? "is-on" : ""}`}
+            onClick={onOpenFx}
+            title="Звукові ефекти: Еквалайзер, Varispeed, Реверб"
+            aria-label="Sound FX"
+          >
+            <SlidersHorizontal size={15} strokeWidth={1.85} />
+            {fxActive && <i className="dock-dot" />}
+          </button>
+        )}
 
         {/* Queue drawer */}
         <button

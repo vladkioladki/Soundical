@@ -109,14 +109,28 @@ export const CoverFlowView = memo(function CoverFlowView({
   const handleWheel = (e: React.WheelEvent) => {
     if (releases.length <= 1) return;
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (delta === 0) return;
+
+    const isDiscreteNotch = e.deltaMode !== 0 || Math.abs(delta) >= 50;
+    if (isDiscreteNotch) {
+      wheelAccum.current = 0;
+      if (wheelRaf.current) {
+        cancelAnimationFrame(wheelRaf.current);
+        wheelRaf.current = 0;
+      }
+      stepRelease(delta > 0 ? 1 : -1);
+      return;
+    }
+
     wheelAccum.current += delta;
     if (wheelRaf.current) return;
     wheelRaf.current = requestAnimationFrame(() => {
       wheelRaf.current = 0;
-      const rawSteps = Math.trunc(wheelAccum.current / 42);
+      const THRESH = 64;
+      const rawSteps = Math.trunc(wheelAccum.current / THRESH);
       if (rawSteps !== 0) {
-        const clamped = Math.max(-3, Math.min(3, rawSteps));
-        wheelAccum.current -= clamped * 42;
+        const clamped = Math.max(-1, Math.min(1, rawSteps));
+        wheelAccum.current -= clamped * THRESH;
         stepRelease(clamped);
       }
     });

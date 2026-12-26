@@ -1,8 +1,10 @@
 pub mod decoder;
+pub mod dsp;
 
 use crate::error::AppResult;
 use crate::models::{PlaybackState, PlaybackTick, Track};
 use decoder::{open_decoder_with_headers, AudioDecoder, HttpStreamOpts};
+use dsp::{DspConfig, DspProcessor};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -22,6 +24,12 @@ pub struct VarispeedMixer {
     src_buf: Vec<f32>,
     src_frames: usize,
     phase: f64,
+    xfade_buf: Vec<f32>,
+    xfade_frames: usize,
+    xfade_phase: f64,
+    xfade_active: bool,
+    xfade_elapsed: u64,
+    xfade_total: u64,
     out_sample_rate: u32,
     last_error: Option<String>,
 }
@@ -34,30 +42,48 @@ impl VarispeedMixer {
             src_buf: vec![0.0; 8192 * 2],
             src_frames: 0,
             phase: 0.0,
+            xfade_buf: vec![0.0; 4096 * 2],
+            xfade_frames: 0,
+            xfade_phase: 0.0,
+            xfade_active: false,
+            xfade_elapsed: 0,
+            xfade_total: 0,
             out_sample_rate: out_sample_rate.max(8_000),
             last_error: None,
         }
+    }
+
+    fn reset_crossfade(&mut self) {
+        self.xfade_frames = 0;
+        self.xfade_phase = 0.0;
+        self.xfade_active = false;
+        self.xfade_elapsed = 0;
+        self.xfade_total = 0;
     }
 
     pub fn set_current(&mut self, dec: Box<dyn AudioDecoder>) {
         self.current = Some(dec);
         self.src_frames = 0;
         self.phase = 0.0;
+        self.reset_crossfade();
         self.last_error = None;
     }
 
     pub fn set_next(&mut self, dec: Option<Box<dyn AudioDecoder>>) {
         self.next = dec;
+        self.reset_crossfade();
     }
 
     pub fn take_current(&mut self) -> Option<Box<dyn AudioDecoder>> {
         self.src_frames = 0;
         self.phase = 0.0;
+        self.reset_crossfade();
         self.last_error = None;
         self.current.take()
     }
 
     pub fn take_next(&mut self) -> Option<Box<dyn AudioDecoder>> {
+        self.reset_crossfade();
         self.next.take()
     }
 
@@ -66,6 +92,7 @@ impl VarispeedMixer {
         self.next = None;
         self.src_frames = 0;
         self.phase = 0.0;
+        self.reset_crossfade();
         self.last_error = None;
     }
 
@@ -139,8 +166,35 @@ impl VarispeedMixer {
         (self.src_frames > 0, advanced_track)
     }
 
+    fn refill_next_xfade(&mut self) -> bool {
+        if self.xfade_frames > 0 && (self.xfade_phase as usize) < self.xfade_frames {
+            let last_idx = self.xfade_phase as usize;
+            let remaining = self.xfade_frames - last_idx;
+            self.xfade_buf
+                .copy_within(last_idx * 2..self.xfade_frames * 2, 0);
+            self.xfade_frames = remaining;
+            self.xfade_phase -= last_idx as f64;
+        } else {
+            self.xfade_frames = 0;
+            self.xfade_phase = 0.0;
+        }
+        let max_frames = self.xfade_buf.len() / 2;
+        while self.xfade_frames + 1 < max_frames {
+            let read = if let Some(dec) = self.next.as_mut() {
+                dec.read_stereo_frames(&mut self.xfade_buf[self.xfade_frames * 2..])
+            } else {
+                break;
+            };
+            if read == 0 {
+                break;
+            }
+            self.xfade_frames += read;
+        }
+        self.xfade_frames > 0
+    }
+
     /// Renders `out_frames` interleaved stereo samples into `out` scaled by `volume` and `speed`.
-    /// Returns `true` if a gapless track advance occurred during this block.
+    /// Returns `true` if a gapless or crossfade track advance occurred during this block.
     pub fn render_stereo(
         &mut self,
         out: &mut [f32],
@@ -149,8 +203,35 @@ impl VarispeedMixer {
         speed: f32,
         gapless: bool,
     ) -> bool {
+        self.render_stereo_with_crossfade(out, out_frames, volume, speed, gapless, 0.0)
+    }
+
+    pub fn render_stereo_with_crossfade(
+        &mut self,
+        out: &mut [f32],
+        out_frames: usize,
+        volume: f32,
+        speed: f32,
+        gapless: bool,
+        crossfade_sec: f32,
+    ) -> bool {
         let clamped_speed = (speed as f64).clamp(0.25, 4.0);
         let mut advanced = false;
+
+        // Trigger equal-power crossfade when entering the final `crossfade_sec` of `current`
+        if !self.xfade_active && crossfade_sec > 0.05 && self.next.is_some() {
+            let dur_ms = self.current_duration_ms();
+            let pos_ms = self.current_position_ms();
+            let xfade_ms = (crossfade_sec * 1000.0) as u64;
+            if dur_ms > xfade_ms + 1500 && dur_ms.saturating_sub(pos_ms) <= xfade_ms {
+                let rem_sec = (dur_ms.saturating_sub(pos_ms) as f64 / 1000.0).max(0.2);
+                self.xfade_active = true;
+                self.xfade_elapsed = 0;
+                self.xfade_total = ((rem_sec * self.out_sample_rate as f64) as u64).max(1);
+                self.xfade_frames = 0;
+                self.xfade_phase = 0.0;
+            }
+        }
 
         for i in 0..out_frames {
             if self.current.is_none() && self.src_frames == 0 {
@@ -161,14 +242,26 @@ impl VarispeedMixer {
 
             let idx = self.phase as usize;
             if idx + 1 >= self.src_frames {
-                let (has_data, did_advance) = self.refill(gapless);
+                let (has_data, did_advance) = self.refill(gapless && !self.xfade_active);
                 if did_advance {
                     advanced = true;
+                    self.reset_crossfade();
                 }
                 if !has_data {
-                    out[i * 2] = 0.0;
-                    out[i * 2 + 1] = 0.0;
-                    continue;
+                    if self.xfade_active && self.next.is_some() {
+                        // Promote `next` seamlessly to `current`
+                        self.current = self.next.take();
+                        let copy_len = self.xfade_frames * 2;
+                        self.src_buf[..copy_len].copy_from_slice(&self.xfade_buf[..copy_len]);
+                        self.src_frames = self.xfade_frames;
+                        self.phase = self.xfade_phase;
+                        self.reset_crossfade();
+                        advanced = true;
+                    } else {
+                        out[i * 2] = 0.0;
+                        out[i * 2 + 1] = 0.0;
+                        continue;
+                    }
                 }
             }
 
@@ -188,9 +281,52 @@ impl VarispeedMixer {
             let l1 = self.src_buf[i1 * 2];
             let r1 = self.src_buf[i1 * 2 + 1];
 
-            out[i * 2] = (l0 + (l1 - l0) * frac) * volume;
-            out[i * 2 + 1] = (r0 + (r1 - r0) * frac) * volume;
+            let mut sample_l = l0 + (l1 - l0) * frac;
+            let mut sample_r = r0 + (r1 - r0) * frac;
             self.phase += step;
+
+            if self.xfade_active && self.next.is_some() {
+                let xidx = self.xfade_phase as usize;
+                if xidx + 1 >= self.xfade_frames {
+                    self.refill_next_xfade();
+                }
+                if self.xfade_frames > 0 {
+                    let next_rate = self
+                        .next
+                        .as_ref()
+                        .map(|d| d.sample_rate())
+                        .unwrap_or(self.out_sample_rate) as f64;
+                    let nstep = clamped_speed * (next_rate / self.out_sample_rate as f64);
+                    let ni0 = (self.xfade_phase as usize).min(self.xfade_frames.saturating_sub(1));
+                    let ni1 = (ni0 + 1).min(self.xfade_frames.saturating_sub(1));
+                    let nfrac = (self.xfade_phase - ni0 as f64) as f32;
+                    let nl = self.xfade_buf[ni0 * 2]
+                        + (self.xfade_buf[ni1 * 2] - self.xfade_buf[ni0 * 2]) * nfrac;
+                    let nr = self.xfade_buf[ni0 * 2 + 1]
+                        + (self.xfade_buf[ni1 * 2 + 1] - self.xfade_buf[ni0 * 2 + 1]) * nfrac;
+                    self.xfade_phase += nstep;
+
+                    let t = ((self.xfade_elapsed as f32) / (self.xfade_total as f32)).clamp(0.0, 1.0);
+                    let angle = t * std::f32::consts::FRAC_PI_2;
+                    let fade_out = angle.cos();
+                    let fade_in = angle.sin();
+                    sample_l = sample_l * fade_out + nl * fade_in;
+                    sample_r = sample_r * fade_out + nr * fade_in;
+                }
+                self.xfade_elapsed += 1;
+                if self.xfade_elapsed >= self.xfade_total {
+                    self.current = self.next.take();
+                    let copy_len = self.xfade_frames * 2;
+                    self.src_buf[..copy_len].copy_from_slice(&self.xfade_buf[..copy_len]);
+                    self.src_frames = self.xfade_frames;
+                    self.phase = self.xfade_phase;
+                    self.reset_crossfade();
+                    advanced = true;
+                }
+            }
+
+            out[i * 2] = sample_l * volume;
+            out[i * 2 + 1] = sample_r * volume;
         }
 
         advanced
@@ -245,6 +381,7 @@ struct EngineInner {
     error: Option<String>,
     audio_backend: String,
     mixer: VarispeedMixer,
+    dsp: DspProcessor,
     stream_headers: HashMap<String, HttpStreamOpts>,
     stream_resolver: Option<StreamResolverFn>,
     resolving_next: bool,
@@ -351,6 +488,7 @@ impl AudioEngine {
             error: None,
             audio_backend: backend_name,
             mixer: VarispeedMixer::new(out_sample_rate),
+            dsp: DspProcessor::new(out_sample_rate),
             stream_headers: HashMap::new(),
             stream_resolver: None,
             resolving_next: false,
@@ -417,6 +555,7 @@ impl AudioEngine {
         let channels = config.channels() as usize;
         if let Ok(mut g) = self.inner.lock() {
             g.audio_backend = format!("cpal ({} Hz, {} ch)", out_sample_rate, channels);
+            g.dsp.set_sample_rate(out_sample_rate);
         }
 
         let inner_cb = Arc::clone(&self.inner);
@@ -456,13 +595,16 @@ impl AudioEngine {
                         let vol = g.volume;
                         let spd = g.speed;
                         let gapless = g.gapless;
-                        let advanced = g.mixer.render_stereo(
+                        let xfade = g.dsp.config().crossfade_sec;
+                        let advanced = g.mixer.render_stereo_with_crossfade(
                             &mut scratch[..frames * 2],
                             frames,
                             vol,
                             spd,
                             gapless,
+                            xfade,
                         );
+                        g.dsp.process_interleaved(&mut scratch[..frames * 2]);
                         if let Some(err) = g.mixer.take_last_error() {
                             g.error = Some(err);
                         }
@@ -1033,6 +1175,23 @@ impl AudioEngine {
         let mut g = self.inner.lock().unwrap();
         g.speed = speed.clamp(0.25, 2.5);
         self.snapshot(&g)
+    }
+
+    pub fn get_dsp_config(&self) -> DspConfig {
+        let g = self.inner.lock().unwrap();
+        g.dsp.config()
+    }
+
+    pub fn set_dsp_config(&self, config: DspConfig) -> DspConfig {
+        let mut g = self.inner.lock().unwrap();
+        let eff_speed = if config.varispeed_enabled {
+            config.varispeed.clamp(0.5, 1.5)
+        } else {
+            1.0
+        };
+        g.speed = eff_speed;
+        g.dsp.apply_config(config);
+        g.dsp.config()
     }
 
     pub fn set_gapless(&self, enabled: bool) -> PlaybackState {
