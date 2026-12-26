@@ -692,6 +692,12 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       mockIgnoredFolders = mockIgnoredFolders.filter((f) => f !== p);
       return [...mockIgnoredFolders] as T;
     }
+    case "list_directory_subdirs":
+      return [
+        "/storage/emulated/0/Music",
+        "/storage/emulated/0/Download",
+        "/storage/emulated/0/Audio",
+      ] as T;
     case "get_dsp_config":
       return { ...mockDspConfig, eq_bands: mockDspConfig.eq_bands.map((b) => ({ ...b })) } as T;
     case "set_dsp_config": {

@@ -9,7 +9,6 @@ import {
   LayoutGrid,
   ListChecks,
   Minimize2,
-  Music2,
   Palette,
   Radio,
   RefreshCw,
@@ -45,6 +44,7 @@ import { ArtistsView, PlaylistsView, SongsListView } from "./components/LibraryV
 import { AlbumDetailSheet, type DetailSheetMode } from "./components/AlbumDetailSheet";
 import { SettingsModal } from "./components/SettingsModal";
 import { SoundFxModal } from "./components/SoundFxModal";
+import { MobileFolderPickerModal } from "./components/MobileFolderPickerModal";
 import { BatchToolsModal } from "./components/BatchToolsModal";
 import { LibraryEditModal } from "./components/LibraryEditModal";
 import { ImageEditorModal, type EditTarget } from "./components/ImageEditorModal";
@@ -103,6 +103,7 @@ export function App() {
   const [stickers, setStickers] = useState<Sticker[]>([]);
   const [libraryFolders, setLibraryFolders] = useState<string[]>([]);
   const [ignoredFolders, setIgnoredFolders] = useState<string[]>([]);
+  const [folderPickerTarget, setFolderPickerTarget] = useState<"library" | "ignored" | null>(null);
   const [fxOpen, setFxOpen] = useState(false);
   const [dspConfig, setDspConfig] = useState<DspConfig>({
     eq_enabled: false,
@@ -275,14 +276,17 @@ export function App() {
   const currentTrackIdRef = useRef<string | null>(null);
   currentTrackIdRef.current = playback.current_track?.id ?? null;
 
-  // Android WebView HTML5 audio playback bridge (active ONLY when Rust backend is "android-webview")
+  // Android WebView HTML5 audio playback bridge + MediaSession (active ONLY when Rust backend is "android-webview")
   const androidAudioRef = useRef<HTMLAudioElement | null>(null);
   const androidLoadedIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (playback.audio_backend !== "android-webview") return;
     if (!androidAudioRef.current) {
-      const el = new Audio();
+      const el = document.createElement("audio");
+      el.style.display = "none";
       el.preload = "auto";
+      el.setAttribute("playsinline", "true");
+      document.body.appendChild(el);
       el.onended = () => {
         void api.next().then(setPlayback).catch(() => {});
       };
@@ -306,6 +310,48 @@ export function App() {
     (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = false;
 
     const tr = playback.current_track;
+    if ("mediaSession" in navigator) {
+      navigator.mediaSession.playbackState =
+        playback.status === "playing"
+          ? "playing"
+          : playback.status === "paused"
+            ? "paused"
+            : "none";
+      if (tr) {
+        const ytmArt = ytmCoverByTrackId[tr.id];
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: tr.title,
+          artist: tr.artist ?? "Soundical",
+          album: "Soundical",
+          artwork: ytmArt ? [{ src: ytmArt, sizes: "512x512", type: "image/jpeg" }] : [],
+        });
+      }
+      try {
+        navigator.mediaSession.setActionHandler("play", () => {
+          void api.resume().then(setPlayback).catch(() => {});
+          void audio.play().catch(() => {});
+        });
+        navigator.mediaSession.setActionHandler("pause", () => {
+          void api.pause().then(setPlayback).catch(() => {});
+          audio.pause();
+        });
+        navigator.mediaSession.setActionHandler("previoustrack", () => {
+          void api.prev().then(setPlayback).catch(() => {});
+        });
+        navigator.mediaSession.setActionHandler("nexttrack", () => {
+          void api.next().then(setPlayback).catch(() => {});
+        });
+        navigator.mediaSession.setActionHandler("seekto", (d) => {
+          if (typeof d.seekTime === "number" && Number.isFinite(d.seekTime)) {
+            audio.currentTime = d.seekTime;
+            void api.seek(Math.round(d.seekTime * 1000)).then(setPlayback).catch(() => {});
+          }
+        });
+      } catch {
+        // ignore unsupported mediaSession actions
+      }
+    }
+
     if (!tr || playback.status === "stopped") {
       audio.pause();
       androidLoadedIdRef.current = null;
@@ -349,6 +395,7 @@ export function App() {
     playback.volume,
     dspConfig.varispeed_enabled,
     dspConfig.varispeed,
+    ytmCoverByTrackId,
   ]);
 
   // Listen to push playback updates from Rust (tray / MPRIS / SMTC / track changes)
@@ -912,19 +959,11 @@ export function App() {
     },
   });
 
-  const handleAddFolder = async () => {
-    let picked: string | null = null;
-    if (inTauri) {
-      const res = await open({
-        directory: true,
-        multiple: false,
-        title: "Виберіть папку з музикою",
-      });
-      if (!res || Array.isArray(res)) return;
-      picked = res;
-    } else {
-      picked = `/Music/Folder-${libraryFolders.length + 1}`;
-    }
+  const isAndroidRuntime =
+    playback.audio_backend === "android-webview" ||
+    (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent));
+
+  const scanPickedFolder = async (picked: string) => {
     setScanning(true);
     showToast("Додавання та сканування папки...");
     try {
@@ -937,6 +976,31 @@ export function App() {
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleAddFolder = async () => {
+    if (isAndroidRuntime) {
+      setFolderPickerTarget("library");
+      return;
+    }
+    let picked: string | null = null;
+    if (inTauri) {
+      try {
+        const res = await open({
+          directory: true,
+          multiple: false,
+          title: "Виберіть папку з музикою",
+        });
+        if (!res || Array.isArray(res)) return;
+        picked = res;
+      } catch {
+        setFolderPickerTarget("library");
+        return;
+      }
+    } else {
+      picked = `/Music/Folder-${libraryFolders.length + 1}`;
+    }
+    await scanPickedFolder(picked);
   };
 
   const handleRescanFolder = async (folder: string) => {
@@ -969,19 +1033,7 @@ export function App() {
     }
   };
 
-  const handleAddIgnoredFolder = async () => {
-    let picked: string | null = null;
-    if (inTauri) {
-      const res = await open({
-        directory: true,
-        multiple: false,
-        title: "Виберіть папку для ігнорування (разом із підпапками)",
-      });
-      if (!res || Array.isArray(res)) return;
-      picked = res;
-    } else {
-      picked = `/Music/Ignored-${ignoredFolders.length + 1}`;
-    }
+  const addPickedIgnoredFolder = async (picked: string) => {
     try {
       const updated = await api.addIgnoredFolder(picked);
       setIgnoredFolders(updated);
@@ -990,6 +1042,31 @@ export function App() {
     } catch (err) {
       showToast(`Помилка: ${String(err)}`);
     }
+  };
+
+  const handleAddIgnoredFolder = async () => {
+    if (isAndroidRuntime) {
+      setFolderPickerTarget("ignored");
+      return;
+    }
+    let picked: string | null = null;
+    if (inTauri) {
+      try {
+        const res = await open({
+          directory: true,
+          multiple: false,
+          title: "Виберіть папку для ігнорування (разом із підпапками)",
+        });
+        if (!res || Array.isArray(res)) return;
+        picked = res;
+      } catch {
+        setFolderPickerTarget("ignored");
+        return;
+      }
+    } else {
+      picked = `/Music/Ignored-${ignoredFolders.length + 1}`;
+    }
+    await addPickedIgnoredFolder(picked);
   };
 
   const handleRemoveIgnoredFolder = async (folder: string) => {
@@ -1510,6 +1587,9 @@ export function App() {
           onPrev={() => void api.prev().then(setPlayback)}
           onNext={() => void api.next().then(setPlayback)}
           onSeek={(ms) => {
+            if (androidAudioRef.current && playback.audio_backend === "android-webview") {
+              androidAudioRef.current.currentTime = ms / 1000;
+            }
             setPlayback((p) => ({ ...p, position_ms: ms }));
             void api.seek(ms).then(setPlayback);
           }}
@@ -1554,14 +1634,14 @@ export function App() {
             <span>Flow</span>
           </button>
           <button
-            className={viewMode === "shelf" && activeTab === "songs" ? "active" : ""}
+            className={viewMode === "shelf" && activeTab === "ytmusic" ? "active" : ""}
             onClick={() => {
               setViewMode("shelf");
-              setActiveTab("songs");
+              setActiveTab("ytmusic");
             }}
           >
-            <Music2 size={19} strokeWidth={1.85} />
-            <span>Songs</span>
+            <Radio size={19} strokeWidth={1.85} />
+            <span>YT Music</span>
           </button>
           <button
             onClick={() => {
@@ -1596,6 +1676,9 @@ export function App() {
           onPrev={() => void api.prev().then(setPlayback)}
           onNext={() => void api.next().then(setPlayback)}
           onSeek={(ms) => {
+            if (androidAudioRef.current && playback.audio_backend === "android-webview") {
+              androidAudioRef.current.currentTime = ms / 1000;
+            }
             setPlayback((p) => ({ ...p, position_ms: ms }));
             void api.seek(ms).then(setPlayback);
           }}
@@ -1719,6 +1802,22 @@ export function App() {
         config={dspConfig}
         onChange={handleDspChange}
         onClose={() => setFxOpen(false)}
+      />
+
+      <MobileFolderPickerModal
+        open={folderPickerTarget !== null}
+        title={
+          folderPickerTarget === "ignored"
+            ? "Ігнорувати папку (Android)"
+            : "Обрати папку з музикою (Android)"
+        }
+        onSelect={(picked) => {
+          const mode = folderPickerTarget;
+          setFolderPickerTarget(null);
+          if (mode === "ignored") void addPickedIgnoredFolder(picked);
+          else if (mode === "library") void scanPickedFolder(picked);
+        }}
+        onClose={() => setFolderPickerTarget(null)}
       />
 
       {toolsOpen && detail && (

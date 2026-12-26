@@ -108,10 +108,72 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Init, icons & build Android APK
+      - name: Init, icons, permissions & build Android APK
         run: |
           npx tauri android init --ci
           npx tauri icon public/soundical-logo.svg
+          python3 - <<'PY'
+          import pathlib
+
+          manifest = pathlib.Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          txt = manifest.read_text(encoding="utf-8")
+          perms = [
+              '    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
+              '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+              '    <uses-permission android:name="android.permission.WAKE_LOCK" />',
+              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
+          ]
+          inject = "\n".join(p for p in perms if p.strip() not in txt)
+          if inject and "<application" in txt:
+              txt = txt.replace("<application", inject + "\n    <application", 1)
+              manifest.write_text(txt, encoding="utf-8")
+
+          main_act = next(pathlib.Path("src-tauri/gen/android/app/src/main/java").rglob("MainActivity.kt"))
+          pkg_line = main_act.read_text(encoding="utf-8").splitlines()[0]
+          main_act.write_text(
+              f"""{pkg_line}
+
+          import android.Manifest
+          import android.content.pm.PackageManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.webkit.WebView
+          import androidx.core.app.ActivityCompat
+          import androidx.core.content.ContextCompat
+
+          class MainActivity : TauriActivity() {{
+            private var activeWebView: WebView? = null
+
+            override fun onCreate(savedInstanceState: Bundle?) {{
+              super.onCreate(savedInstanceState)
+              val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+                Manifest.permission.READ_MEDIA_AUDIO
+              }} else {{
+                Manifest.permission.READ_EXTERNAL_STORAGE
+              }}
+              if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {{
+                ActivityCompat.requestPermissions(this, arrayOf(perm), 1001)
+              }}
+            }}
+
+            override fun onWebViewCreate(webView: WebView) {{
+              super.onWebViewCreate(webView)
+              activeWebView = webView
+              webView.settings.mediaPlaybackRequiresUserGesture = false
+            }}
+
+            override fun onPause() {{
+              super.onPause()
+              // Keep WebView media & JS audio callbacks alive in background for YT Music playback
+              activeWebView?.onResume()
+              activeWebView?.resumeTimers()
+            }}
+          }}
+          """,
+              encoding="utf-8",
+          )
+          PY
           npx tauri android build --apk --target aarch64
 
       - name: Align & sign Android APK

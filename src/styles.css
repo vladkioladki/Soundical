@@ -3682,3 +3682,232 @@ tr.diff-changed { background: var(--accent-soft); }
 .nowplaying-overlay.is-immersive .np-left {
   max-width: 620px;
 }
+
+
+/* ===== Native Mobile / Android UI Polish & In-App Folder Picker ===== */
+:root[data-mobile-ui="true"] .is-ytm-tab,
+:root[data-mobile-ui="true"] .top-tabs .tab-ytm,
+:root[data-mobile-ui="true"] .coverflow-topbar .cf-tab-ytm {
+  display: none !important;
+}
+
+:root[data-mobile-ui="true"] .top-header {
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-left: 12px;
+  padding-right: 12px;
+  gap: 8px;
+}
+
+:root[data-mobile-ui="true"] .top-tabs {
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+:root[data-mobile-ui="true"] .top-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+:root[data-mobile-ui="true"] .top-tabs button {
+  padding: 6px 11px;
+  font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-mobile-ui="true"] .floating-dock-wrap {
+  bottom: calc(68px + env(safe-area-inset-bottom));
+  padding: 0 10px;
+}
+
+:root[data-mobile-ui="true"] .floating-dock {
+  background: color-mix(in srgb, var(--surface-elev) 92%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 6px 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  gap: 6px;
+}
+
+:root[data-mobile-ui="true"] .dock-pill {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  height: 44px;
+}
+
+:root[data-mobile-ui="true"] .dock-track-pill {
+  padding: 0 4px;
+}
+
+:root[data-mobile-ui="true"] .dock-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+}
+
+:root[data-mobile-ui="true"] .dock-transport-pill {
+  padding: 0;
+  gap: 2px;
+}
+
+:root[data-mobile-ui="true"] .dock-transport-pill button:last-child {
+  display: inline-grid !important;
+  width: 36px;
+  height: 36px;
+}
+
+:root[data-mobile-ui="true"] .dock-play-toggle {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--text) !important;
+  color: var(--bg) !important;
+}
+
+:root[data-mobile-ui="true"] .dock-icon-btn[aria-label="Queue"] {
+  display: none;
+}
+
+:root[data-mobile-ui="true"] .mobile-bottom-nav {
+  height: calc(62px + env(safe-area-inset-bottom));
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-top: 1px solid var(--border);
+}
+
+:root[data-mobile-ui="true"] .mobile-bottom-nav button {
+  border-radius: 12px;
+  gap: 4px;
+  font-size: 11px;
+  min-height: 46px;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+:root[data-mobile-ui="true"] .mobile-bottom-nav button.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent) !important;
+  color: var(--accent) !important;
+}
+
+:root[data-mobile-ui="true"] .fx-modal,
+:root[data-mobile-ui="true"] .mobile-folder-modal {
+  width: 100vw;
+  max-width: 100vw;
+  max-height: 88vh;
+  border-radius: 22px 22px 0 0;
+  margin-top: auto;
+}
+
+:root[data-mobile-ui="true"] .modal-backdrop {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.mobile-folder-modal {
+  width: min(540px, calc(100vw - 24px));
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  overflow: hidden;
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.mobile-folder-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.mobile-folder-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mobile-folder-chips button {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-elev);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mobile-folder-chips button.active {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.mobile-folder-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.mobile-folder-input-row input {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-elev);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.mobile-folder-input-row button {
+  width: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-elev);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.mobile-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 36vh;
+  overflow-y: auto;
+}
+
+.mobile-folder-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: var(--surface-elev);
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mobile-folder-item:active {
+  border-color: var(--accent);
+}
+
+.mobile-folder-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+}

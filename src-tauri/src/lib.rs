@@ -164,6 +164,7 @@ pub fn run() {
             commands::list_ignored_folders,
             commands::add_ignored_folder,
             commands::remove_ignored_folder,
+            commands::list_directory_subdirs,
             commands::rescan_folder,
             commands::rescan_all_folders,
             commands::get_last_library_path,

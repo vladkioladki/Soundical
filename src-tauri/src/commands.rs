@@ -145,6 +145,26 @@ pub fn add_ignored_folder(state: State<'_, AppState>, path: String) -> AppResult
 }
 
 #[tauri::command]
+pub fn list_directory_subdirs(path: String) -> AppResult<Vec<String>> {
+    let dir = PathBuf::from(path.trim());
+    let mut subdirs = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    if !name.starts_with('.') {
+                        subdirs.push(p.to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+    }
+    subdirs.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    Ok(subdirs)
+}
+
+#[tauri::command]
 pub fn remove_ignored_folder(state: State<'_, AppState>, path: String) -> AppResult<Vec<String>> {
     let mut folders = load_ignored_folders(&state.db);
     folders.retain(|f| f != &path);

@@ -44,6 +44,7 @@ export const api = {
   listIgnoredFolders: () => invoke<string[]>("list_ignored_folders"),
   addIgnoredFolder: (path: string) => invoke<string[]>("add_ignored_folder", { path }),
   removeIgnoredFolder: (path: string) => invoke<string[]>("remove_ignored_folder", { path }),
+  listDirectorySubdirs: (path: string) => invoke<string[]>("list_directory_subdirs", { path }),
   getDspConfig: () => invoke<DspConfig>("get_dsp_config"),
   setDspConfig: (config: DspConfig) => invoke<DspConfig>("set_dsp_config", { config }),
   rescanFolder: (path: string) => invoke<ScanReport>("rescan_folder", { path }),
