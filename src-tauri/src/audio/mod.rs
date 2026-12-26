@@ -310,30 +310,30 @@ unsafe impl Send for SendStream {}
 
 impl AudioEngine {
     pub fn new() -> Self {
-        #[cfg_attr(not(feature = "cpal-output"), allow(unused_mut))]
-        let mut out_sample_rate = 48_000u32;
         #[cfg(not(feature = "cpal-output"))]
-        let backend_name = "headless".to_string();
-        #[cfg(feature = "cpal-output")]
-        let backend_name: String;
+        let (out_sample_rate, backend_name) = (48_000u32, "headless".to_string());
 
-        // Probe default output device once for sample rate metadata; keep stream closed until play()
-        // so idle CPU is 0% and PipeWire/ALSA never enters POLLERR on pause.
+        // Probe default output device on a short-lived worker thread so WASAPI COM initialization
+        // on Windows never conflicts with Tauri/WebView2's STA main UI thread, and wrap in
+        // catch_unwind so missing/broken audio backends can never crash startup.
         #[cfg(feature = "cpal-output")]
-        {
-            use cpal::traits::{DeviceTrait, HostTrait};
-            let host = cpal::default_host();
-            if let Some(device) = host.default_output_device() {
-                if let Ok(config) = device.default_output_config() {
-                    out_sample_rate = config.sample_rate().0;
-                    backend_name = format!("cpal ({} Hz, {} ch)", out_sample_rate, config.channels());
-                } else {
-                    backend_name = "no-output-device".to_string();
+        let (out_sample_rate, backend_name) = std::thread::spawn(|| {
+            std::panic::catch_unwind(|| {
+                use cpal::traits::{DeviceTrait, HostTrait};
+                let host = cpal::default_host();
+                if let Some(device) = host.default_output_device() {
+                    if let Ok(config) = device.default_output_config() {
+                        let sr = config.sample_rate().0;
+                        let name = format!("cpal ({} Hz, {} ch)", sr, config.channels());
+                        return (sr, name);
+                    }
                 }
-            } else {
-                backend_name = "no-output-device".to_string();
-            }
-        }
+                (48_000u32, "no-output-device".to_string())
+            })
+            .unwrap_or_else(|_| (48_000u32, "audio-init-fallback".to_string()))
+        })
+        .join()
+        .unwrap_or_else(|_| (48_000u32, "audio-init-fallback".to_string()));
 
         let inner = Arc::new(Mutex::new(EngineInner {
             status: "stopped".to_string(),

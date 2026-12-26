@@ -19,12 +19,22 @@ pub struct OsMediaControls {
 impl OsMediaControls {
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     pub fn new(audio: AudioEngine, hwnd: Option<*mut std::ffi::c_void>) -> Self {
+        #[cfg(target_os = "windows")]
+        if hwnd.is_none() {
+            return Self {
+                inner: Arc::new(Mutex::new(None)),
+            };
+        }
         let config = PlatformConfig {
             dbus_name: "soundical",
             display_name: "Soundical",
             hwnd,
         };
-        let mut controls_opt = MediaControls::new(config).ok();
+        let mut controls_opt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            MediaControls::new(config).ok()
+        }))
+        .ok()
+        .flatten();
         if let Some(ref mut controls) = controls_opt {
             let engine = audio.clone();
             let _ = controls.attach(move |event: MediaControlEvent| match event {

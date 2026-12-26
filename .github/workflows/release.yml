@@ -113,13 +113,39 @@ jobs:
           npx tauri android init --ci
           npx tauri android build --apk --target aarch64
 
-      - name: Rename Android APK
+      - name: Align & sign Android APK
         run: |
           mkdir -p dist-android
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
-          if [ -n "$APK" ]; then
-            cp "$APK" dist-android/Soundical-android-arm64.apk
+          if [ -z "$APK" ]; then
+            echo "Built Android APK was not found" >&2
+            exit 1
           fi
+          echo "Found APK: $APK"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          KEYSTORE="/tmp/soundical-beta.keystore"
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -storepass soundical \
+            -keypass soundical \
+            -alias soundical \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Soundical, OU=Beta, O=Soundical, L=Kyiv, ST=Kyiv, C=UA"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$APK" /tmp/soundical-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-pass pass:soundical \
+            --key-pass pass:soundical \
+            --ks-key-alias soundical \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out dist-android/Soundical-android-arm64.apk \
+            /tmp/soundical-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose dist-android/Soundical-android-arm64.apk
+          rm -f "$KEYSTORE" /tmp/soundical-aligned.apk
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4

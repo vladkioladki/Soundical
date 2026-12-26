@@ -26,12 +26,25 @@ pub fn run() {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
-                .expect("failed to resolve app data directory");
+                .map_err(|e| format!("failed to resolve app data directory: {e}"))?;
             let db_path = app_data_dir.join("soundical.db");
             let cover_cache_dir = app_data_dir.join("covers");
             logger::init(&app_data_dir);
 
-            let db = Database::open(&db_path).expect("failed to open sqlite database");
+            let crash_log_path = app_data_dir.join("soundical-crash.log");
+            let prev_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let msg = format!("PANIC: {info}");
+                logger::log_line("ERROR", "panic", &msg);
+                let _ = std::fs::write(&crash_log_path, format!("{msg}\n"));
+                prev_hook(info);
+            }));
+
+            let db = Database::open(&db_path)
+                .map_err(|e| {
+                    logger::log_line("ERROR", "db", &format!("failed to open sqlite database: {e}"));
+                    format!("failed to open sqlite database: {e}")
+                })?;
             if let Ok(Some(v)) = db.get_setting("logging_enabled") {
                 logger::set_enabled(v != "false");
             }
