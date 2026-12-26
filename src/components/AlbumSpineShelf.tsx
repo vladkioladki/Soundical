@@ -226,8 +226,10 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
     if (!el) return;
     const measure = () => {
       const width = el.clientWidth;
-      const cardW = Math.min(316, Math.max(230, width * 0.24));
-      const side = Math.max(1, Math.floor((width - cardW - 56) / (spineWidth + SPINE_GAP) / 2));
+      const cardW = Math.min(316, Math.max(210, width * 0.24));
+      // Always render at least 4 spines per side so even narrow phone screens show a continuous
+      // horizon shelf extending smoothly past both left and right edges.
+      const side = Math.max(4, Math.floor((width - cardW - 24) / (spineWidth + SPINE_GAP) / 2) + 1);
       setMaxSide(Math.min(8, side));
     };
     measure();
@@ -434,11 +436,20 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
     touchStartX.current = e.touches[0]?.clientX ?? null;
   };
 
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartX.current === null) return;
-    const dx = (e.changedTouches[0]?.clientX ?? 0) - touchStartX.current;
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (touchStartX.current === null || entries.length <= 1) return;
+    const curX = e.touches[0]?.clientX ?? touchStartX.current;
+    const dx = curX - touchStartX.current;
+    const STEP_PX = 46;
+    if (Math.abs(dx) >= STEP_PX) {
+      const steps = Math.trunc(dx / STEP_PX);
+      touchStartX.current += steps * STEP_PX;
+      stepEntry(steps < 0 ? 1 : -1);
+    }
+  };
+
+  const handleTouchEnd = () => {
     touchStartX.current = null;
-    if (Math.abs(dx) > 36) stepEntry(dx < 0 ? 1 : -1);
   };
 
   const hasMoreLeft = activeIndex > leftEntries.length;
@@ -570,7 +581,9 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
       ref={wrapRef}
       onWheel={handleWheel}
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
     >
       <div className={`spine-rack-row ${isFastScrolling ? "is-fast-scrolling" : ""}`}>
         {leftEntries.map((entry, idx) =>

@@ -8,12 +8,14 @@ import {
   Home,
   LayoutGrid,
   ListChecks,
+  ListMusic,
   Minimize2,
   Palette,
   Radio,
   RefreshCw,
   Search,
   Settings,
+  User,
   X,
 } from "lucide-react";
 import { api } from "./api";
@@ -1334,7 +1336,7 @@ export function App() {
           </aside>
 
           <div className="shelf-main">
-            <header className="top-bar">
+            <header className={`top-bar ${activeTab === "ytmusic" ? "is-in-ytm" : ""}`}>
               <nav className="top-tabs">
                 {tabs.map((tabItem) => (
                   <button
@@ -1343,9 +1345,18 @@ export function App() {
                       tabItem.id === "ytmusic" ? "is-ytm-tab" : ""
                     }`}
                     onClick={() => setActiveTab(tabItem.id)}
+                    title={tabItem.label}
+                    aria-label={tabItem.label}
                   >
-                    {tabItem.id === "ytmusic" && <Radio size={13} strokeWidth={2} />}
-                    <span>{tabItem.label}</span>
+                    <span className="top-tab-icon" aria-hidden="true">
+                      {tabItem.id === "all" && <Home size={16} strokeWidth={1.9} />}
+                      {tabItem.id === "albums" && <Disc3 size={16} strokeWidth={1.9} />}
+                      {tabItem.id === "songs" && <ListMusic size={16} strokeWidth={1.9} />}
+                      {tabItem.id === "playlists" && <FolderOpen size={16} strokeWidth={1.9} />}
+                      {tabItem.id === "artists" && <User size={16} strokeWidth={1.9} />}
+                      {tabItem.id === "ytmusic" && <Radio size={14} strokeWidth={2} />}
+                    </span>
+                    <span className="top-tab-label">{tabItem.label}</span>
                     {!(tabItem.id === "ytmusic" && counts.ytmusic === 0) && (
                       <sup className="tab-count">{counts[tabItem.id].toLocaleString()}</sup>
                     )}

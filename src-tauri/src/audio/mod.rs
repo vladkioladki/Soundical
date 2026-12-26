@@ -756,6 +756,7 @@ impl AudioEngine {
     /// Opens the given track completely OUTSIDE `self.inner` mutex so UI ticks/state never stall.
     /// On all platforms, tries the native `stream_resolver` (`VISIONOS` + cache) first for `ytm://`,
     /// falling back seamlessly to `ytm://` (`yt-dlp` pipe) on desktop if native resolution fails.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     fn open_track_outside_lock(
         &self,
         mut track: Track,
@@ -806,6 +807,24 @@ impl AudioEngine {
         drop(old_cur);
         drop(old_next);
 
+        // On Android, Chromium WebView's hardware <audio> engine handles playback natively
+        // (including Opus, FLAC, MP3, M4A, and YT Music streams) without Rust ffmpeg/cpal.
+        #[cfg(target_os = "android")]
+        {
+            let _ = (track, opts, resolver);
+            let mut g = self.inner.lock().unwrap();
+            if g.load_generation == my_gen {
+                g.loading_track = false;
+                g.resolving_next = false;
+                g.status = "playing".to_string();
+                g.error = None;
+                g.queue_version = g.queue_version.wrapping_add(1);
+            }
+            return Ok(self.snapshot(&g));
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
         let opened = self.open_track_outside_lock(track, opts, resolver.clone());
 
         let (snap, preload_info, prefetch_ytm, stale_dec) = match opened {
@@ -874,6 +893,7 @@ impl AudioEngine {
         }
 
         Ok(snap)
+        }
     }
 
     #[cfg_attr(any(not(feature = "cpal-output"), target_os = "android"), allow(dead_code))]
