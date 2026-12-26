@@ -27,6 +27,7 @@ export type ReplayGainMode = "off" | "track" | "album";
 export type YtProvider = "auto" | "ytdlp" | "piped";
 export type CoverScraperSource = "all" | "itunes" | "deezer" | "musicbrainz" | "ytmusic";
 export type CatalogIndexMode = "always" | "auto_hide" | "off";
+export type TimelineMode = "years" | "alphabet" | "index" | "off";
 export type LayoutMode = "auto" | "desktop" | "mobile";
 export type YtAuthMode = "none" | "browser_cookies" | "cookies_file";
 export type YtBrowser = "firefox" | "chrome" | "chromium" | "brave" | "edge";
@@ -244,6 +245,7 @@ export interface AppSettings {
   iconPack: IconPack;
   language: AppLanguage;
   catalogIndexMode: CatalogIndexMode;
+  timelineMode: TimelineMode;
   catalogIndexHideDelaySec: number;
   showTimelineScrubber: boolean;
   washIntensity: number;
@@ -308,6 +310,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   iconPack: "apple",
   language: "uk",
   catalogIndexMode: "always",
+  timelineMode: "years",
   catalogIndexHideDelaySec: 2.5,
   showTimelineScrubber: true,
   washIntensity: 72,

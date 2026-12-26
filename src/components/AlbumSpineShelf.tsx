@@ -8,6 +8,7 @@ import type {
   ShelfEntry,
   SortMode,
   SpineStyle,
+  TimelineMode,
 } from "../types";
 import { getFallbackTheme, useAlbumThemes } from "../utils/albumColor";
 import { AlbumCover } from "./AlbumCover";
@@ -32,6 +33,7 @@ interface AlbumSpineShelfProps {
   showGenresAndEditions: boolean;
   showTrackCount: boolean;
   catalogIndexMode: CatalogIndexMode;
+  timelineMode?: TimelineMode;
   catalogIndexHideDelaySec: number;
   showTimelineScrubber: boolean;
   editionsByReleaseId: Record<string, EditionGroupInfo>;
@@ -97,7 +99,7 @@ function PlaylistMosaic({ releases, title }: { releases: Release[]; title: strin
 export const AlbumSpineShelf = memo(function AlbumSpineShelf({
   entries,
   selectedEntryId,
-  sortMode,
+  sortMode: _sortMode,
   isPlayingReleaseId,
   isPlaying,
   spineStyle,
@@ -107,6 +109,7 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
   showCatalogBadges,
   showTrackCount,
   catalogIndexMode,
+  timelineMode = "years",
   catalogIndexHideDelaySec,
   showTimelineScrubber,
   editionsByReleaseId,
@@ -237,13 +240,13 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
   const { timelineBars, axisLabels } = useMemo(() => {
     const bars: TimelineBar[] = [];
     const labels: { key: string; label: string; pct: number; isFirst: boolean; isLast: boolean }[] = [];
-    if (!activeEntry) return { timelineBars: bars, axisLabels: labels };
+    if (!activeEntry || timelineMode === "off") return { timelineBars: bars, axisLabels: labels };
 
     const realYears = entries
       .filter((e): e is Extract<ShelfEntry, { kind: "album" }> => e.kind === "album" && e.release.year != null)
       .map((e) => e.release.year as number);
     const useYearTimeline =
-      sortMode === "release_date" && realYears.length >= 2 && Math.max(...realYears) > Math.min(...realYears);
+      timelineMode === "years" && realYears.length >= 2 && Math.max(...realYears) > Math.min(...realYears);
 
     if (useYearTimeline) {
       const minYear = Math.min(...realYears);
@@ -340,13 +343,13 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
         const rIdx = Math.round(t * (entries.length - 1));
         const ent = entries[rIdx];
         const label =
-          sortMode === "release_date"
+          timelineMode === "years"
             ? ent.kind === "playlist"
               ? "MIX"
               : ent.year
                 ? String(ent.year)
                 : "—"
-            : sortMode === "color"
+            : timelineMode === "index"
               ? String(rIdx + 1)
               : (ent.title.trim()[0] ?? "#").toUpperCase();
         labels.push({
@@ -360,7 +363,7 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
     }
 
     return { timelineBars: bars, axisLabels: labels };
-  }, [entries, activeEntry, activeIndex, sortMode]);
+  }, [entries, activeEntry, activeIndex, timelineMode]);
 
   if (!activeEntry) {
     return null;
@@ -741,7 +744,7 @@ export const AlbumSpineShelf = memo(function AlbumSpineShelf({
         )}
       </div>
 
-      {showTimelineScrubber && (
+      {showTimelineScrubber && timelineMode !== "off" && (
         <div className="timeline-wrap">
           <div
             ref={timelineRef}

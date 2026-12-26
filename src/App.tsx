@@ -1331,6 +1331,7 @@ export function App() {
                   showGenresAndEditions={settings.showGenresAndEditions ?? true}
                   showTrackCount={settings.showTrackCount ?? true}
                   catalogIndexMode={settings.catalogIndexMode}
+                  timelineMode={settings.timelineMode}
                   catalogIndexHideDelaySec={settings.catalogIndexHideDelaySec}
                   showTimelineScrubber={settings.showTimelineScrubber}
                   editionsByReleaseId={editionsByReleaseId}

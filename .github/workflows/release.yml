@@ -108,9 +108,13 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Init & build Android APK
+      - name: Init, icons, libc++_shared & build Android APK
         run: |
           npx tauri android init --ci
+          npx tauri icon public/soundical-logo.svg
+          mkdir -p src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a
+          cp "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
+             src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
           npx tauri android build --apk --target aarch64
 
       - name: Align & sign Android APK

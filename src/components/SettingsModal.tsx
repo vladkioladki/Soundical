@@ -31,6 +31,7 @@ import type {
   LayoutMode,
   ReplayGainMode,
   SpineStyle,
+  TimelineMode,
   UiDensity,
   VinylSide,
   YtProvider,
@@ -366,6 +367,23 @@ export function SettingsModal({
                           <option value="vibrant">Яскравий</option>
                           <option value="matte">Матовий темний</option>
                           <option value="minimal">Мінімалізм</option>
+                        </select>
+                      </label>
+
+                      <label className="sheet-field">
+                        <span>Таймлайн під полицею</span>
+                        <select
+                          value={settings.timelineMode ?? "years"}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              timelineMode: e.target.value as TimelineMode,
+                            })
+                          }
+                        >
+                          <option value="years">Роки виходу (за замовчуванням)</option>
+                          <option value="alphabet">Алфавіт (А–Я)</option>
+                          <option value="index">Номери (1, 2, 3…)</option>
+                          <option value="off">Приховати таймлайн</option>
                         </select>
                       </label>
                     </div>
