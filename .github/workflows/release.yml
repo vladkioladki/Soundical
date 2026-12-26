@@ -165,8 +165,11 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: List release assets
-        run: ls -la release-assets || true
+      - name: Flatten & list release assets
+        run: |
+          mkdir -p flat-assets
+          find release-assets -type f -exec cp -v {} flat-assets/ \;
+          ls -lh flat-assets
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -182,6 +185,6 @@ jobs:
             - **Windows:** `.msi` / `.exe` installer & `Soundical-windows-x64-portable.exe`
             - **Android:** `Soundical-android-arm64.apk` (arm64-v8a)
           files: |
-            release-assets/*
+            flat-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
