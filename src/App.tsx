@@ -275,6 +275,82 @@ export function App() {
   const currentTrackIdRef = useRef<string | null>(null);
   currentTrackIdRef.current = playback.current_track?.id ?? null;
 
+  // Android WebView HTML5 audio playback bridge (active ONLY when Rust backend is "android-webview")
+  const androidAudioRef = useRef<HTMLAudioElement | null>(null);
+  const androidLoadedIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (playback.audio_backend !== "android-webview") return;
+    if (!androidAudioRef.current) {
+      const el = new Audio();
+      el.preload = "auto";
+      el.onended = () => {
+        void api.next().then(setPlayback).catch(() => {});
+      };
+      el.ontimeupdate = () => {
+        if (!Number.isFinite(el.currentTime)) return;
+        setPlayback((p) => ({
+          ...p,
+          position_ms: Math.round(el.currentTime * 1000),
+          duration_ms:
+            Number.isFinite(el.duration) && el.duration > 0
+              ? Math.round(el.duration * 1000)
+              : p.duration_ms,
+        }));
+      };
+      androidAudioRef.current = el;
+    }
+    const audio = androidAudioRef.current;
+    audio.volume = Math.max(0, Math.min(1, playback.volume));
+    const effSpeed = dspConfig.varispeed_enabled ? dspConfig.varispeed : 1.0;
+    audio.playbackRate = effSpeed;
+    (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = false;
+
+    const tr = playback.current_track;
+    if (!tr || playback.status === "stopped") {
+      audio.pause();
+      androidLoadedIdRef.current = null;
+      return;
+    }
+
+    if (androidLoadedIdRef.current !== tr.id) {
+      androidLoadedIdRef.current = tr.id;
+      const loadAndPlay = async () => {
+        try {
+          let srcUrl = "";
+          if (tr.file_path.startsWith("ytm://")) {
+            const vid = tr.file_path.slice("ytm://".length);
+            const info = await api.ytmusicResolveStream(vid, "auto", "");
+            srcUrl = info.stream_url;
+          } else if (tr.file_path.startsWith("http://") || tr.file_path.startsWith("https://")) {
+            srcUrl = tr.file_path;
+          } else {
+            const { convertFileSrc } = await import("@tauri-apps/api/core");
+            srcUrl = convertFileSrc(tr.file_path);
+          }
+          if (androidLoadedIdRef.current !== tr.id) return;
+          audio.src = srcUrl;
+          if (playback.status === "playing") {
+            await audio.play().catch(() => {});
+          }
+        } catch (err) {
+          showToast(`Android audio: ${String(err)}`);
+        }
+      };
+      void loadAndPlay();
+    } else if (playback.status === "playing") {
+      void audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  }, [
+    playback.audio_backend,
+    playback.current_track?.id,
+    playback.status,
+    playback.volume,
+    dspConfig.varispeed_enabled,
+    dspConfig.varispeed,
+  ]);
+
   // Listen to push playback updates from Rust (tray / MPRIS / SMTC / track changes)
   useEffect(() => {
     if (!inTauri) return;

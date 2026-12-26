@@ -8,7 +8,7 @@ use dsp::{DspConfig, DspProcessor};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-#[cfg(feature = "cpal-output")]
+#[cfg(all(feature = "cpal-output", not(target_os = "android")))]
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -412,7 +412,7 @@ impl EngineInner {
         self.next_track_index().and_then(|i| self.queue.get(i).cloned())
     }
 
-    #[cfg_attr(not(feature = "cpal-output"), allow(dead_code))]
+    #[cfg_attr(any(not(feature = "cpal-output"), target_os = "android"), allow(dead_code))]
     fn on_gapless_advance(&mut self) -> Option<(Track, Option<HttpStreamOpts>, u64)> {
         let next_idx = self.next_track_index()?;
         self.queue_index = next_idx;
@@ -434,26 +434,33 @@ impl EngineInner {
 #[derive(Clone)]
 pub struct AudioEngine {
     inner: Arc<Mutex<EngineInner>>,
-    #[cfg_attr(not(feature = "cpal-output"), allow(dead_code))]
+    #[cfg_attr(any(not(feature = "cpal-output"), target_os = "android"), allow(dead_code))]
     stream_error_flag: Arc<AtomicBool>,
-    #[cfg(feature = "cpal-output")]
+    #[cfg(all(feature = "cpal-output", not(target_os = "android")))]
     _stream_guard: Arc<Mutex<Option<SendStream>>>,
 }
 
-#[cfg(feature = "cpal-output")]
+#[cfg(all(feature = "cpal-output", not(target_os = "android")))]
 struct SendStream(#[allow(dead_code)] cpal::Stream);
-#[cfg(feature = "cpal-output")]
+#[cfg(all(feature = "cpal-output", not(target_os = "android")))]
 unsafe impl Send for SendStream {}
 
 impl AudioEngine {
     pub fn new() -> Self {
-        #[cfg(not(feature = "cpal-output"))]
-        let (out_sample_rate, backend_name) = (48_000u32, "headless".to_string());
+        #[cfg(any(not(feature = "cpal-output"), target_os = "android"))]
+        let (out_sample_rate, backend_name) = (
+            48_000u32,
+            if cfg!(target_os = "android") {
+                "android-webview".to_string()
+            } else {
+                "headless".to_string()
+            },
+        );
 
         // Probe default output device on a short-lived worker thread so WASAPI COM initialization
         // on Windows never conflicts with Tauri/WebView2's STA main UI thread, and wrap in
         // catch_unwind so missing/broken audio backends can never crash startup.
-        #[cfg(feature = "cpal-output")]
+        #[cfg(all(feature = "cpal-output", not(target_os = "android")))]
         let (out_sample_rate, backend_name) = std::thread::spawn(|| {
             std::panic::catch_unwind(|| {
                 use cpal::traits::{DeviceTrait, HostTrait};
@@ -497,7 +504,7 @@ impl AudioEngine {
         Self {
             inner,
             stream_error_flag: Arc::new(AtomicBool::new(false)),
-            #[cfg(feature = "cpal-output")]
+            #[cfg(all(feature = "cpal-output", not(target_os = "android")))]
             _stream_guard: Arc::new(Mutex::new(None)),
         }
     }
@@ -539,7 +546,7 @@ impl AudioEngine {
         }
     }
 
-    #[cfg(feature = "cpal-output")]
+    #[cfg(all(feature = "cpal-output", not(target_os = "android")))]
     fn build_output_stream(&self) -> Option<SendStream> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let host = cpal::default_host();
@@ -682,7 +689,7 @@ impl AudioEngine {
     }
 
     fn set_stream_active(&self, active: bool) {
-        #[cfg(feature = "cpal-output")]
+        #[cfg(all(feature = "cpal-output", not(target_os = "android")))]
         {
             if active {
                 let need_rebuild = {
@@ -714,7 +721,7 @@ impl AudioEngine {
                 self.stream_error_flag.store(false, Ordering::Release);
             }
         }
-        #[cfg(not(feature = "cpal-output"))]
+        #[cfg(any(not(feature = "cpal-output"), target_os = "android"))]
         let _ = active;
     }
 
@@ -869,7 +876,7 @@ impl AudioEngine {
         Ok(snap)
     }
 
-    #[cfg_attr(not(feature = "cpal-output"), allow(dead_code))]
+    #[cfg_attr(any(not(feature = "cpal-output"), target_os = "android"), allow(dead_code))]
     fn advance_after_eof(&self) -> AppResult<PlaybackState> {
         let (track, opts, resolver, my_gen, old_cur, old_next) = {
             let mut g = self.inner.lock().unwrap();
