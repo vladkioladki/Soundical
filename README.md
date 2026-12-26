@@ -32,13 +32,16 @@
 ## Screenshots
 
 ### Spine Shelf (Sorted by Cover Color)
-![Soundical Spine Shelf](docs/screenshots/shelf-color-sort.jpg)
+![Soundical Spine Shelf](docs/screenshots/shelf-color-sort.png)
 
 ### Cover Flow with Spinning Vinyl
 ![Soundical Cover Flow](docs/screenshots/coverflow.png)
 
-### Native YouTube Music Integration
-![Soundical YT Music](docs/screenshots/ytmusic.png)
+### Album Detail, Stickers, Custom Colors & In-Place Opus Converter
+![Soundical Album Detail](docs/screenshots/album-detail.png)
+
+### Global Themes, Color Engines & Deep Customization
+![Soundical Themes and Settings](docs/screenshots/themes-settings.png)
 
 ---
 
